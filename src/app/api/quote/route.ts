@@ -18,8 +18,11 @@ const Query = z.object({
  * 3. Prices each token the payer holds with CoinGecko onchain data.
  */
 export async function GET(request: NextRequest) {
-  const parsed = Query.safeParse(Object.fromEntries(request.nextUrl.searchParams));
-  if (!parsed.success) return Response.json({ error: parsed.error.flatten() }, { status: 400 });
+  const parsed = Query.safeParse(
+    Object.fromEntries(request.nextUrl.searchParams),
+  );
+  if (!parsed.success)
+    return Response.json({ error: parsed.error.flatten() }, { status: 400 });
   const { amount, currency, payer, mints } = parsed.data;
   const cur = currency.toLowerCase();
   const pay = payer.toLowerCase();
@@ -28,7 +31,10 @@ export async function GET(request: NextRequest) {
     const fiat = await simplePrice(["usd-coin"], [cur, pay, "usd"]);
     const usdc = fiat["usd-coin"];
     if (!usdc?.[cur] || !usdc?.[pay]) {
-      return Response.json({ error: `Currency not supported: ${cur} or ${pay}` }, { status: 400 });
+      return Response.json(
+        { error: `Currency not supported: ${cur} or ${pay}` },
+        { status: 400 },
+      );
     }
 
     const usdcNeeded = amount / usdc[cur];
@@ -37,13 +43,18 @@ export async function GET(request: NextRequest) {
     let tokens: { mint: string; usdPrice: number; amountNeeded: number }[] = [];
     if (mints) {
       const list = mints.split(",").filter(Boolean).slice(0, 30);
-      const prices = (await onchainTokenPrices(list)).data.attributes.token_prices;
+      const prices = (await onchainTokenPrices(list)).data.attributes
+        .token_prices;
       const usdcUsd = usdc.usd ?? 1;
       tokens = list
         .filter((m) => prices[m])
         .map((m) => {
           const usdPrice = Number(prices[m]);
-          return { mint: m, usdPrice, amountNeeded: (usdcNeeded * usdcUsd) / usdPrice };
+          return {
+            mint: m,
+            usdPrice,
+            amountNeeded: (usdcNeeded * usdcUsd) / usdPrice,
+          };
         });
     }
 

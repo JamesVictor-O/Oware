@@ -64,3 +64,38 @@ export function isUsMarketOpen(now = new Date()) {
   const minutes = ny.getHours() * 60 + ny.getMinutes();
   return day >= 1 && day <= 5 && minutes >= 570 && minutes < 960;
 }
+
+/** Lowest share each pit may hold. Spend never drops below 10% so there's always cash to live on. */
+export const SPLIT_MIN: SplitRule = { spend: 10, dollars: 0, stocks: 0, gold: 0 };
+
+/**
+ * Sets one pit to `value` and spreads the difference over the other pits in proportion
+ * to what they hold now, so the split always totals exactly 100 (whole percents).
+ */
+export function rebalance(rule: SplitRule, id: PitId, value: number): SplitRule {
+  const others = PITS.map((p) => p.id).filter((p) => p !== id);
+  const othersMin = others.reduce((a, o) => a + SPLIT_MIN[o], 0);
+  const v = Math.min(Math.max(Math.round(value), SPLIT_MIN[id]), 100 - othersMin);
+  const pool = 100 - v - othersMin; // what the others share above their minimums
+
+  const weights = others.map((o) => Math.max(rule[o] - SPLIT_MIN[o], 0));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const raw = weights.map((w) => (total > 0 ? (pool * w) / total : pool / others.length));
+  const parts = raw.map(Math.floor);
+
+  // Largest remainder: hand out the leftover points to the biggest fractions
+  let left = pool - parts.reduce((a, b) => a + b, 0);
+  raw
+    .map((r, i) => ({ i, frac: r - Math.floor(r) }))
+    .sort((a, b) => b.frac - a.frac)
+    .forEach(({ i }) => {
+      if (left > 0) {
+        parts[i] += 1;
+        left -= 1;
+      }
+    });
+
+  const next = { ...rule, [id]: v };
+  others.forEach((o, i) => (next[o] = SPLIT_MIN[o] + parts[i]));
+  return next;
+}

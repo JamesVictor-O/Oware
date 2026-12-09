@@ -17,6 +17,7 @@
 
   --font-display: "Bricolage Grotesque", system-ui, sans-serif;
   --font-sans: "Inter", system-ui, sans-serif;
+  --font-dash: "Outfit", system-ui, sans-serif; /* dashboard UI */
 
   --radius-card: 2rem;
   --radius-pit: 1.625rem;
@@ -25,10 +26,16 @@
 }
 
 html {
+  scroll-padding-top: 4rem; /* the fixed header's compact height */
   background: var(--color-clay);
   color: var(--color-soil);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+/* The landing page is dark top and bottom: match the overscroll bounce to it */
+html:has(#landing) {
+  background: var(--color-soil);
 }
 
 .font-display {

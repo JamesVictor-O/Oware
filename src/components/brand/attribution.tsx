@@ -15,7 +15,9 @@ export function CoingeckoAttribution({
       target="_blank"
       rel="noopener noreferrer"
       className={`text-xs transition-opacity hover:opacity-100 ${
-        tone === "light" ? "text-muted-light opacity-80" : "text-muted opacity-90"
+        tone === "light"
+          ? "text-muted-light opacity-80"
+          : "text-muted opacity-90"
       } ${className}`}
     >
       Data by Coingecko API

@@ -8,6 +8,7 @@ import { press } from "@/components/motion";
 import { Icon } from "@/components/dashboard/icons";
 import { formatMoney } from "@/lib/currencies";
 import { DEFAULT_SPLIT, PITS } from "@/lib/split";
+import type { PublicProfile } from "@/lib/profile";
 import { SAMPLE_INVOICE, SAMPLE_PAYER_TOKENS } from "@/lib/sample-data";
 
 type Stage = "choose" | "paying" | "done";
@@ -18,7 +19,17 @@ const LOCK_SECONDS = 30;
  * Wiring: GET /api/quote for prices, /api/token-check per token, then build the
  * Jupiter exact-output swap + Oware program instruction and ask the wallet to sign.
  */
-export function Checkout({ handle }: { handle: string }) {
+export type Payer = {
+  /** Connected Solana wallet, or null until the payer connects one */
+  address: string | null;
+  /** Opens the wallet picker; null when wallet connect isn't configured */
+  connect: (() => void) | null;
+};
+
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+export function Checkout({ receiver, payer }: { receiver: PublicProfile; payer: Payer }) {
+  const handle = receiver.handle;
   const [picked, setPicked] = useState("BONK");
   const [stage, setStage] = useState<Stage>("choose");
   const [seconds, setSeconds] = useState(LOCK_SECONDS);
@@ -39,6 +50,7 @@ export function Checkout({ handle }: { handle: string }) {
   }
 
   async function pay() {
+    if (!payer.address) return payer.connect?.();
     if (!token.ok) return;
     setStage("paying");
     await new Promise((r) => setTimeout(r, 1600)); // TODO: real wallet signature + confirmation
@@ -56,24 +68,25 @@ export function Checkout({ handle }: { handle: string }) {
       >
         <header className="flex items-center justify-between px-1">
           <span className="flex items-center gap-2">
-            <LogoMark size={28} />
+            <LogoMark size={34} />
             <span className="font-display text-lg font-extrabold">
               oware <span className="font-medium text-muted">pay</span>
             </span>
           </span>
           <span className="flex items-center gap-1.5 text-xs text-muted">
-            <Icon name="shield" size={14} /> Secured on Solana
+            <Icon name="shield" size={14} />
+            {payer.address ? short(payer.address) : "Secured on Solana"}
           </span>
         </header>
 
         <section className="rounded-[1.75rem] bg-soil p-5 text-clay">
           <p className="text-sm text-muted-light">
-            {inv.business} · oware.to/{handle}
+            Paying oware.to/{handle}
           </p>
           <p className="text-sm text-muted-light">{inv.note}</p>
           <p className="font-display mt-3 text-5xl font-extrabold">You pay {inv.payerAmount}</p>
           <p className="mt-2 inline-flex rounded-full bg-board px-3 py-1 text-sm">
-            Tolu receives exactly <b className="ml-1 text-lime">{formatMoney(inv.amountNgn, "ngn")}</b>
+            {handle} receives exactly <b className="ml-1 text-lime">{formatMoney(inv.amountNgn, "ngn")}</b>
           </p>
         </section>
 
@@ -135,7 +148,7 @@ export function Checkout({ handle }: { handle: string }) {
 
               <motion.button
                 {...press}
-                disabled={!token.ok || stage === "paying"}
+                disabled={payer.address ? !token.ok || stage === "paying" : !payer.connect}
                 onClick={pay}
                 className="relative h-14 overflow-hidden rounded-full bg-soil font-semibold text-clay disabled:bg-muted-light disabled:text-clay/80"
               >
@@ -147,13 +160,19 @@ export function Checkout({ handle }: { handle: string }) {
                     exit={{ y: -18, opacity: 0 }}
                     className="block"
                   >
-                    {stage === "paying" ? "Confirm in your wallet…" : `Pay ${inv.payerAmount} with ${token.symbol}`}
+                    {!payer.address
+                      ? payer.connect
+                        ? "Connect a wallet to pay"
+                        : "Wallet connect isn't set up yet"
+                      : stage === "paying"
+                        ? "Confirm in your wallet…"
+                        : `Pay ${inv.payerAmount} with ${token.symbol}`}
                   </motion.span>
                 </AnimatePresence>
               </motion.button>
             </motion.div>
           ) : (
-            <Sown key="done" />
+            <Sown key="done" name={handle} />
           )}
         </AnimatePresence>
 
@@ -185,7 +204,7 @@ function LockRing({ seconds }: { seconds: number }) {
 }
 
 /** Success: the payment is "sown" into the receiver's four pits. */
-function Sown() {
+function Sown({ name }: { name: string }) {
   const colors = { spend: "bg-soil", dollars: "bg-white", stocks: "bg-stocks", gold: "bg-gold" } as const;
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col items-center gap-4 py-2">
@@ -197,7 +216,7 @@ function Sown() {
       >
         ✓
       </motion.span>
-      <p className="font-display text-2xl font-bold">Paid. Tolu has been notified.</p>
+      <p className="font-display text-2xl font-bold">Paid. {name} has been notified.</p>
       <div className="grid w-full grid-cols-4 gap-2">
         {PITS.map((p, i) => (
           <div key={p.id} className="flex flex-col items-center gap-1.5">

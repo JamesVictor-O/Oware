@@ -3,420 +3,450 @@
 import Link from "next/link";
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Logo } from "@/components/brand/logo";
-import { CoingeckoAttribution } from "@/components/brand/attribution";
-import { AnimatedNumber, RiseItem, Stagger, press } from "@/components/motion";
-import { LAUNCH_CURRENCIES, formatMoney } from "@/lib/currencies";
-import { DEFAULT_SPLIT, PITS, type PitId } from "@/lib/split";
 import {
-  SAMPLE_ACTIVITY,
-  SAMPLE_CLIENTS,
-  SAMPLE_FX,
-  SAMPLE_PITS,
-  SAMPLE_USER,
-} from "@/lib/sample-data";
+  AnimatedNumber,
+  RiseItem,
+  Stagger,
+  ease,
+  press,
+} from "@/components/motion";
+import { formatMoney } from "@/lib/currencies";
+import { DEFAULT_SPLIT, PITS } from "@/lib/split";
+import { SAMPLE_ACTIVITY, SAMPLE_PITS, SAMPLE_USER } from "@/lib/sample-data";
 import { Icon } from "./icons";
+import { useDash } from "./shell";
+import {
+  CardHead,
+  CopyIconButton,
+  CurrencySwitch,
+  Pill,
+  card,
+  initials,
+} from "./ui";
 
-const PIT_STYLE: Record<PitId, { card: string; pill: string }> = {
-  spend: { card: "bg-soil text-clay", pill: "bg-lime text-soil" },
-  dollars: { card: "bg-white text-soil", pill: "bg-clay text-soil" },
-  stocks: { card: "bg-board text-clay", pill: "bg-stocks text-clay" },
-  gold: { card: "bg-gold text-soil", pill: "bg-soil/10 text-soil" },
-};
+/* Sample month figures until payments come from the database */
+const RECEIVED_THIS_MONTH = 560_000;
+const RECEIVED_GOAL = 800_000;
+const CASHED_OUT_THIS_MONTH = 45_000;
+const PENDING_CASH_OUT = 60_000;
 
 export function Dashboard() {
-  const [cur, setCur] = useState("ngn");
-  const fx = SAMPLE_FX[cur];
-  const money = (ngn: number) => formatMoney(Math.round(ngn * fx.rate), cur);
+  const { cur, hidden, setHidden, local, money, short } = useDash();
   const total = Object.values(SAMPLE_PITS).reduce((s, p) => s + p.ngn, 0);
+  const growing = total - SAMPLE_PITS.spend.ngn;
+  const big = (ngn: number) =>
+    hidden ? (
+      "••••••"
+    ) : (
+      <AnimatedNumber
+        value={local(ngn)}
+        swapKey={cur}
+        format={(n) => formatMoney(Math.round(n), cur)}
+      />
+    );
 
   return (
-    <div className="flex min-h-screen bg-clay">
-      <Sidebar />
-
-      <main className="flex min-w-0 flex-1 flex-col gap-6 px-6 py-7 lg:px-9">
-        <Header />
-
-        <Stagger className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-          {/* Balance */}
-          <RiseItem className="relative overflow-hidden rounded-card bg-lime p-7 lg:p-8">
-            <BoardWatermark />
-            <div className="relative flex items-center justify-between">
-              <span className="flex items-center gap-2 font-medium">
-                All your money <Icon name="eye" />
-              </span>
-              <CurrencySwitch value={cur} onChange={setCur} />
-            </div>
-
-            <div className="font-display relative mt-5 flex items-baseline font-extrabold leading-none">
-              {/* Counts smoothly to the new total when the currency changes */}
-              <AnimatedNumber
-                className="text-6xl tracking-tight tabular-nums lg:text-[5.25rem]"
-                value={total * fx.rate}
-                swapKey={cur}
-                format={(n) => formatMoney(Math.round(n), cur)}
-              />
-              <span className="text-3xl opacity-45 lg:text-4xl">.00</span>
-            </div>
-
-            <div className="relative mt-5 flex flex-wrap items-center gap-4 text-sm">
-              <span className="text-soil/80">Today</span>
-              <span className="flex items-center gap-1.5 font-semibold">
-                <span className="grid size-5.5 place-items-center rounded-full bg-soil text-lime">
-                  <Icon name="in" size={12} />
-                </span>
-                {money(250_000)} in
-              </span>
-              <span className="flex items-center gap-1.5 font-semibold">
-                <span className="grid size-5.5 place-items-center rounded-full bg-soil/15">
-                  <Icon name="out" size={12} />
-                </span>
-                {money(45_000)} out
-              </span>
-              <span className="rounded-full bg-soil/10 px-3 py-1 font-semibold">↑ 9.2% since June</span>
-            </div>
-
-            <div className="relative mt-6 flex gap-7">
-              {[
-                { label: "Request", icon: "in", href: "/pay/tolu" },
-                { label: "Cash out", icon: "card", href: "#" },
-                { label: "Send", icon: "out", href: "#" },
-                { label: "My split", icon: "pits", href: "#" },
-              ].map((a) => (
-                <Link key={a.label} href={a.href} className="flex flex-col items-center gap-2 text-sm font-semibold">
-                  <motion.span {...press} className="grid size-15 place-items-center rounded-full bg-soil text-lime">
-                    <Icon name={a.icon as never} />
-                  </motion.span>
-                  {a.label}
-                </Link>
-              ))}
-            </div>
-          </RiseItem>
-
-          {/* Payment link */}
-          <RiseItem className="flex flex-col gap-4 rounded-card bg-soil p-6 text-clay">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-light">Your payment link</span>
-              <span className="flex items-center gap-1.5 rounded-full bg-board px-2.5 py-1 text-xs font-semibold text-lime">
-                <motion.span
-                  className="size-1.5 rounded-full bg-lime"
-                  animate={{ opacity: [1, 0.3, 1] }}
-                  transition={{ duration: 1.8, repeat: Infinity }}
+    <>
+      {/* Row 1: balance + growing */}
+      <Stagger className="grid gap-5 lg:grid-cols-[1.4fr_1fr]" gap={0.07}>
+        <RiseItem className={`${card} flex flex-col gap-8 sm:gap-10`}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <CurrencySwitch />
+            <div className="sm:text-right">
+              <p className="text-sm text-soil/55">Your payment link</p>
+              <div className="mt-1 flex items-center gap-2 text-lg tracking-[-0.01em] sm:justify-end sm:text-xl">
+                oware.to/{SAMPLE_USER.handle}
+                <CopyIconButton
+                  text={`https://oware.to/${SAMPLE_USER.handle}`}
+                  label="Copy payment link"
                 />
-                Live
-              </span>
+              </div>
             </div>
-            <div>
-              <p className="font-display text-2xl font-bold">oware.to/{SAMPLE_USER.handle}</p>
-              <p className="mt-1 text-sm text-muted-light">
-                Clients pay in their currency, with any token they hold.
+          </div>
+
+          <div>
+            <p className="text-[15px] text-muted">All your money</p>
+            <div className="mt-2 flex items-center gap-3 sm:gap-4">
+              <p className="min-w-0 text-[clamp(2.4rem,11vw,4.75rem)] leading-none font-normal tracking-[-0.03em] tabular-nums">
+                {big(total)}
               </p>
-            </div>
-            <div className="flex gap-2">
-              <CopyButton text={`https://oware.to/${SAMPLE_USER.handle}`} />
-              <motion.button {...press} className="h-11 flex-1 rounded-full border border-line font-semibold">
-                Share
+              <motion.button
+                {...press}
+                onClick={() => setHidden((h) => !h)}
+                aria-label={hidden ? "Show amounts" : "Hide amounts"}
+                aria-pressed={hidden}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-page text-soil/70"
+              >
+                <Icon name={hidden ? "eyeOff" : "eye"} size={18} />
               </motion.button>
             </div>
-            <div className="mt-auto flex justify-between border-t border-line pt-3.5 text-sm text-muted-light">
-              <span>This week</span>
-              <b className="text-clay">3 payments · {money(560_000)}</b>
-            </div>
-          </RiseItem>
-        </Stagger>
+          </div>
 
-        {/* Pits */}
-        <section className="flex flex-col gap-3.5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="font-display text-2xl font-bold">Your pits</h2>
-            <span className="text-sm text-muted">
-              {DEFAULT_SPLIT.spend} spend · {DEFAULT_SPLIT.dollars} dollars · {DEFAULT_SPLIT.stocks} stocks ·{" "}
-              {DEFAULT_SPLIT.gold} gold
+          <div className="flex items-end justify-between gap-4">
+            <div className="grid flex-1 grid-cols-2 items-center gap-2.5 sm:flex sm:flex-none sm:flex-wrap">
+              <motion.div {...press}>
+                <Link
+                  href="/app/cash-out"
+                  className="flex h-12 items-center justify-center gap-2 rounded-full bg-board px-4 font-medium text-clay sm:px-5"
+                >
+                  <Icon name="out" size={18} />
+                  Cash out
+                </Link>
+              </motion.div>
+              <motion.div {...press}>
+                <Link
+                  href="/app/links"
+                  className="flex h-12 items-center justify-center gap-2 rounded-full border border-soil/80 px-4 font-medium sm:px-5"
+                >
+                  <Icon name="in" size={18} />
+                  <span className="sm:hidden">Request</span>
+                  <span className="hidden sm:inline">Request payment</span>
+                </Link>
+              </motion.div>
+              <Link
+                href="/app/activity"
+                aria-label="All activity"
+                className="hidden size-10 place-items-center rounded-full text-soil/70 sm:grid"
+              >
+                <Icon name="more" />
+              </Link>
+            </div>
+            <motion.div
+              {...press}
+              whileHover={{ rotate: 45 }}
+              className="hidden sm:block"
+            >
+              <Link
+                href="/app/links#new"
+                aria-label="New payment link"
+                className="grid size-20 place-items-center rounded-full bg-lime text-soil lg:size-24"
+              >
+                <Icon name="out" size={34} />
+              </Link>
+            </motion.div>
+          </div>
+        </RiseItem>
+
+        <RiseItem className="relative flex min-w-0 flex-col overflow-hidden rounded-card bg-lime p-5 sm:p-6 lg:p-7">
+          <motion.svg
+            viewBox="0 0 24 24"
+            className="pointer-events-none absolute -top-6 right-2 size-64 text-soil/[0.07]"
+            initial={{ rotate: -20, scale: 0.8, opacity: 0 }}
+            animate={{ rotate: 0, scale: 1, opacity: 1 }}
+            transition={{ duration: 1, ease }}
+            aria-hidden
+          >
+            <path
+              fill="currentColor"
+              d="M12 2c.8 6 3.6 8.8 10 10-6.4 1.2-9.2 4-10 10-.8-6-3.6-8.8-10-10 6.4-1.2 9.2-4 10-10z"
+            />
+          </motion.svg>
+
+          <div className="relative flex items-center justify-between">
+            <span className="flex items-center gap-3 rounded-full bg-board py-1.5 pr-1.5 pl-5 text-sm font-medium tracking-[0.08em] text-clay">
+              GROWING
+              <span className="grid size-8 place-items-center rounded-full bg-lime text-board">
+                <Icon name="spark" size={16} />
+              </span>
+            </span>
+            <Link
+              href="/app/pits"
+              aria-label="Open pits"
+              className="grid size-11 place-items-center rounded-full bg-white/40"
+            >
+              <Icon name="more" />
+            </Link>
+          </div>
+
+          <p className="relative mt-8 text-[15px] text-soil/75">
+            Kept for later
+          </p>
+          <div className="relative mt-2 flex flex-wrap items-center gap-3">
+            <p className="text-[clamp(2.25rem,4vw,3.25rem)] leading-none tracking-[-0.03em] tabular-nums">
+              {big(growing)}
+            </p>
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-gain">
+              +9.2% since June
             </span>
           </div>
-          <Stagger className="grid grid-cols-2 gap-4 xl:grid-cols-4" gap={0.07}>
-            {PITS.map((p) => (
-              <RiseItem key={p.id}>
-                <motion.div
-                  whileHover={{ y: -4 }}
-                  className={`relative flex h-42 flex-col justify-between overflow-hidden rounded-pit p-5 ${PIT_STYLE[p.id].card}`}
-                >
-                  <svg viewBox="0 0 64 64" className="absolute -right-14 -bottom-16 size-50 opacity-10" aria-hidden>
-                    <circle cx="32" cy="32" r="28" fill="none" stroke="currentColor" strokeWidth="3" />
-                    <circle cx="32" cy="32" r="14" fill="currentColor" />
-                  </svg>
-                  <div className="relative flex items-center justify-between">
-                    <span className="font-semibold">{p.name}</span>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${PIT_STYLE[p.id].pill}`}>
-                      {DEFAULT_SPLIT[p.id]}% of pay
-                    </span>
-                  </div>
-                  <AnimatedNumber
-                    className="font-display relative text-3xl font-bold"
-                    value={SAMPLE_PITS[p.id].ngn * fx.rate}
-                    swapKey={cur}
-                    format={(n) => formatMoney(Math.round(n), cur)}
-                  />
-                  <span className="relative text-sm opacity-80">{SAMPLE_PITS[p.id].note}</span>
-                </motion.div>
-              </RiseItem>
-            ))}
-          </Stagger>
-        </section>
 
-        {/* Activity + clients */}
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <section className="rounded-card bg-soil p-6 text-clay">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-display text-[1.375rem] font-bold">Activity</h2>
-              <span className="rounded-full border border-line px-3 py-1.5 text-sm">View all ›</span>
-            </div>
-            <Stagger gap={0.05}>
-              {SAMPLE_ACTIVITY.map((t) => (
-                <RiseItem key={t.id}>
-                  <div className="flex items-center gap-3.5 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-white/5">
-                    <span
-                      className={`grid size-11 shrink-0 place-items-center rounded-2xl ${
-                        t.kind === "in" ? "bg-lime text-soil" : t.kind === "out" ? "bg-board" : "bg-gold text-soil"
-                      }`}
-                    >
-                      <Icon name={t.kind === "in" ? "in" : t.kind === "out" ? "out" : "pits"} size={18} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold">{t.who}</p>
-                      <p className="truncate text-sm text-muted-light">{t.what}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className={`font-semibold ${t.kind === "in" ? "text-lime" : ""}`}>
-                        {t.kind === "in" ? "+" : t.kind === "out" ? "−" : ""}
-                        {money(t.ngn)}
-                      </p>
-                      <p className="text-xs text-muted-light">{t.when}</p>
-                    </div>
-                  </div>
-                </RiseItem>
-              ))}
-            </Stagger>
-          </section>
-
-          <section className="flex flex-col gap-4 rounded-card bg-white p-6">
-            <h2 className="font-display text-[1.375rem] font-bold">Clients</h2>
-            <div className="flex gap-3">
-              <div className="flex flex-col items-center gap-1.5 text-xs">
-                <motion.span {...press} className="grid size-13 place-items-center rounded-full bg-lime text-2xl">
-                  +
-                </motion.span>
-                Add
-              </div>
-              {SAMPLE_CLIENTS.map((c) => (
-                <div key={c.initials} className="flex flex-col items-center gap-1.5 text-xs">
-                  <span className={`grid size-13 place-items-center rounded-full font-semibold ${c.color}`}>
-                    {c.initials}
+          <div className="relative mt-auto grid grid-cols-3 gap-2 pt-7 sm:gap-2.5 sm:pt-8">
+            {(["dollars", "stocks", "gold"] as const).map((id) => (
+              <div
+                key={id}
+                className="min-w-0 rounded-2xl bg-white/35 p-3 sm:p-3.5"
+              >
+                <div className="flex items-center justify-between gap-1 text-xs text-soil/70">
+                  <span className="truncate">
+                    {PITS.find((p) => p.id === id)!.name}
                   </span>
-                  {c.name}
+                  <span className="font-medium">{DEFAULT_SPLIT[id]}%</span>
                 </div>
-              ))}
-            </div>
-            <div className="mt-auto flex flex-col gap-2.5 rounded-3xl bg-clay p-4 text-sm">
-              <span className="text-muted">This month</span>
-              <div className="flex justify-between">
-                <span>{fx.name} vs dollar</span>
-                <b className="text-loss">{fx.move}</b>
+                {/* Full amount where it fits, short form (₦1.24M) on phones */}
+                <p className="mt-2 truncate text-lg tabular-nums">
+                  <span className="sm:hidden">
+                    {short(SAMPLE_PITS[id].ngn)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {money(SAMPLE_PITS[id].ngn)}
+                  </span>
+                </p>
               </div>
-              <div className="flex justify-between">
-                <span>Your money</span>
-                <b className="text-gain">+9.2%</b>
+            ))}
+          </div>
+        </RiseItem>
+      </Stagger>
+
+      {/* Row 2: spend, received, activity */}
+      <Stagger className="grid gap-5 md:grid-cols-2 xl:grid-cols-3" gap={0.07}>
+        <RiseItem className={`${card} flex flex-col`}>
+          <CardHead icon="bag" title="Spend" right={<Pill>December</Pill>} />
+          <SpendRing
+            left={SAMPLE_PITS.spend.ngn}
+            out={CASHED_OUT_THIS_MONTH}
+            label={money(SAMPLE_PITS.spend.ngn)}
+          />
+          <p className="mx-auto mt-5 flex items-center gap-2 rounded-full border border-soil/10 px-4 py-2 text-sm">
+            <Icon name="spark" size={14} />
+            Cash-outs are down <span className="text-gain">8.4%</span>
+          </p>
+          <div className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-2 text-sm text-soil/70">
+            <span className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-lime" /> Ready{" "}
+              {money(SAMPLE_PITS.spend.ngn)}
+            </span>
+            <span className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-page ring-1 ring-soil/15" />{" "}
+              Cashed out {money(CASHED_OUT_THIS_MONTH)}
+            </span>
+          </div>
+        </RiseItem>
+
+        <RiseItem className={`${card} flex flex-col`}>
+          <CardHead
+            icon="coins"
+            title="Received"
+            right={
+              <div className="flex flex-col items-end gap-1.5">
+                <span className="flex items-center gap-1.5 text-lg">
+                  <Icon name="target" size={18} />
+                  {money(RECEIVED_GOAL)}
+                </span>
+                <span className="h-1.5 w-24 overflow-hidden rounded-full bg-page">
+                  <motion.span
+                    className="block h-full rounded-full bg-gold"
+                    initial={{ width: 0 }}
+                    animate={{
+                      width: `${(RECEIVED_THIS_MONTH / RECEIVED_GOAL) * 100}%`,
+                    }}
+                    transition={{ duration: 0.9, delay: 0.4, ease }}
+                  />
+                </span>
               </div>
-              <CoingeckoAttribution />
-            </div>
-          </section>
-        </div>
-      </main>
-    </div>
-  );
-}
-
-function CurrencySwitch({ value, onChange }: { value: string; onChange: (c: string) => void }) {
-  return (
-    <div role="group" aria-label="Show amounts in" className="flex gap-1 rounded-full bg-soil p-1">
-      {LAUNCH_CURRENCIES.map((c) => {
-        const active = c.code === value;
-        return (
-          <button
-            key={c.code}
-            onClick={() => onChange(c.code)}
-            aria-pressed={active}
-            className={`relative rounded-full px-3.5 py-1.5 text-sm font-semibold transition-colors ${
-              active ? "text-soil" : "text-clay/80 hover:text-clay"
-            }`}
-          >
-            {/* The lime pill slides between options */}
-            {active && <motion.span layoutId="cur-pill" className="absolute inset-0 rounded-full bg-lime" />}
-            <span className="relative">
-              {c.symbol.trim()} {c.code.toUpperCase()}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <motion.button
-      {...press}
-      onClick={() => {
-        navigator.clipboard?.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1600);
-      }}
-      className="relative h-11 flex-1 overflow-hidden rounded-full bg-lime font-semibold text-soil"
-    >
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={copied ? "done" : "copy"}
-          initial={{ y: 14, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: -14, opacity: 0 }}
-          className="block"
-        >
-          {copied ? "Copied ✓" : "Copy link"}
-        </motion.span>
-      </AnimatePresence>
-    </motion.button>
-  );
-}
-
-function Sidebar() {
-  const items = [
-    { label: "Home", icon: "home", href: "/app", active: true },
-    { label: "Payment links", icon: "link", href: "/pay/tolu" },
-    { label: "My pits", icon: "pits", href: "#" },
-    { label: "Cash out", icon: "card", href: "#" },
-    { label: "Activity", icon: "chart", href: "#" },
-    { label: "Settings", icon: "gear", href: "#" },
-  ] as const;
-  return (
-    <aside className="sticky top-0 hidden h-screen w-62 shrink-0 flex-col gap-8 bg-soil px-4.5 py-7 text-clay lg:flex">
-      <div className="px-2">
-        <Logo dark />
-      </div>
-      <nav className="flex flex-col gap-1">
-        {items.map((i) => (
-          <Link
-            key={i.label}
-            href={i.href}
-            className={`relative flex items-center gap-3 rounded-2xl px-3.5 py-3 text-[0.95rem] transition-colors ${
-              "active" in i && i.active ? "font-semibold text-soil" : "text-clay/75 hover:bg-board hover:text-clay"
-            }`}
-          >
-            {"active" in i && i.active && (
-              <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-2xl bg-lime" />
-            )}
-            <span className="relative flex items-center gap-3">
-              <Icon name={i.icon} />
-              {i.label}
-            </span>
+            }
+          />
+          <Link href="/app/received" className="mt-5 block w-fit">
+            <p className="text-[2.6rem] leading-none tracking-[-0.03em] tabular-nums">
+              {money(RECEIVED_THIS_MONTH)}
+            </p>
           </Link>
-        ))}
-      </nav>
-      <div className="mt-auto flex flex-col gap-2.5 rounded-3xl bg-board p-4.5">
-        <span className="text-xs text-muted-light">Your split right now</span>
-        <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-          {(
-            [
-              ["spend", "bg-lime"],
-              ["dollars", "bg-clay"],
-              ["stocks", "bg-stocks"],
-              ["gold", "bg-gold"],
-            ] as const
-          ).map(([id, color], i) => (
-            <motion.span
-              key={id}
-              className={color}
-              initial={{ flexGrow: 0 }}
-              animate={{ flexGrow: DEFAULT_SPLIT[id] }}
-              transition={{ duration: 0.9, delay: 0.2 + i * 0.08, ease: [0.22, 1, 0.36, 1] }}
-            />
-          ))}
-        </div>
-        <span className="text-sm text-clay/85">60 spend · 15 dollars · 15 stocks · 10 gold</span>
-        <Link href="#" className="text-sm font-semibold text-lime">
-          Change my split →
-        </Link>
-      </div>
-    </aside>
-  );
-}
+          <p className="mt-2 text-sm text-soil/55">
+            <span className="text-gain">+18%</span> vs last month
+          </p>
+          <div className="mt-6 flex flex-col gap-4">
+            {PITS.map((p, i) => {
+              const share = DEFAULT_SPLIT[p.id];
+              const lead = p.id === "spend";
+              return (
+                <div key={p.id}>
+                  <div
+                    className={`flex justify-between text-sm ${lead ? "text-soil" : "text-soil/50"}`}
+                  >
+                    <span>{p.name}</span>
+                    <span className="tabular-nums">
+                      {money((RECEIVED_THIS_MONTH * share) / 100)}
+                    </span>
+                  </div>
+                  <div className="relative mt-2 h-2.5 rounded-full bg-page">
+                    <motion.div
+                      className={`absolute inset-y-0 left-0 rounded-full ${lead ? "bg-lime" : "bg-soil/15"}`}
+                      initial={{ width: 0 }}
+                      animate={{ width: `${share}%` }}
+                      transition={{
+                        duration: 0.8,
+                        delay: 0.3 + i * 0.07,
+                        ease,
+                      }}
+                    >
+                      {lead && (
+                        <span className="absolute top-1/2 -right-5 -translate-y-1/2 rounded-full bg-board px-2.5 py-1 text-xs font-medium text-lime">
+                          {share}%
+                        </span>
+                      )}
+                    </motion.div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </RiseItem>
 
-function Header() {
-  return (
-    <header className="flex items-center justify-between">
-      <div className="flex items-center gap-3.5">
-        <span className="grid size-13 place-items-center rounded-full bg-board text-lg font-semibold text-lime">
-          {SAMPLE_USER.initials}
-        </span>
-        <div>
-          <p className="text-sm text-muted">Good afternoon</p>
-          <p className="text-xl font-bold">{SAMPLE_USER.name}</p>
-        </div>
-      </div>
-      <div className="flex items-center gap-3">
-        <motion.button {...press} aria-label="Search" className="grid size-12 place-items-center rounded-full bg-white">
-          <Icon name="search" />
-        </motion.button>
-        <motion.button
-          {...press}
-          aria-label="Notifications"
-          className="relative grid size-12 place-items-center rounded-full bg-white"
+        <RiseItem
+          className={`${card} flex flex-col md:col-span-2 xl:col-span-1`}
         >
-          <Icon name="bell" />
-          <span className="absolute top-3 right-3.5 size-2 rounded-full bg-gold" />
-        </motion.button>
-        <motion.div {...press}>
-          <Link
-            href="/pay/tolu"
-            className="flex h-12 items-center gap-2 rounded-full bg-soil px-5.5 font-semibold text-clay"
-          >
-            <span className="text-lime">＋</span> New payment link
-          </Link>
-        </motion.div>
-      </div>
-    </header>
+          <CardHead
+            icon="receipt"
+            title="Activity"
+            right={
+              <Link
+                href="/app/activity"
+                aria-label="All activity"
+                className="grid size-11 place-items-center rounded-full border border-soil/10"
+              >
+                <Icon name="more" />
+              </Link>
+            }
+          />
+          <div className="mt-4 flex flex-col">
+            <PendingCashOut amount={money(PENDING_CASH_OUT)} />
+            {SAMPLE_ACTIVITY.slice(0, 4).map((t) => (
+              <div
+                key={t.id}
+                className="flex items-center gap-3.5 border-b border-soil/[0.06] py-3.5 last:border-0"
+              >
+                <span className="grid size-11 shrink-0 place-items-center rounded-full border border-soil/10 text-sm font-medium">
+                  {t.kind === "in" ? (
+                    initials(t.who)
+                  ) : (
+                    <Icon name={t.kind === "out" ? "out" : "coins"} size={17} />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate">{t.who}</p>
+                  <p className="truncate text-sm text-soil/45">
+                    {t.day}, {t.when}
+                  </p>
+                </div>
+                <p
+                  className={`shrink-0 tabular-nums ${
+                    t.kind === "in"
+                      ? "text-gain"
+                      : t.kind === "out"
+                        ? "text-loss"
+                        : "text-soil/70"
+                  }`}
+                >
+                  {t.kind === "in" ? "+" : t.kind === "out" ? "−" : ""}
+                  {money(t.ngn)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </RiseItem>
+      </Stagger>
+    </>
   );
 }
 
-function BoardWatermark() {
+/** Ring: lime is what's left to spend, grey is what's been cashed out this month. */
+function SpendRing({
+  left,
+  out,
+  label,
+}: {
+  left: number;
+  out: number;
+  label: string;
+}) {
+  const share = left / (left + out);
   return (
-    <motion.svg
-      viewBox="0 0 64 64"
-      className="pointer-events-none absolute -top-10 -right-30 h-80 w-130 opacity-[0.09]"
-      initial={{ rotate: -4, opacity: 0 }}
-      animate={{ rotate: 0, opacity: 0.09 }}
-      transition={{ duration: 1.2 }}
-      aria-hidden
-    >
-      <rect x="3" y="14" width="58" height="36" rx="18" fill="none" stroke="#10160F" strokeWidth="2.4" />
-      {[
-        [18, 25, 1],
-        [32, 25, 0],
-        [46, 25, 1],
-        [18, 39, 0],
-        [32, 39, 1],
-        [46, 39, 0],
-      ].map(([cx, cy, full]) => (
+    <div className="relative mx-auto mt-6 size-48">
+      <svg viewBox="0 0 120 120" className="size-full -rotate-90" aria-hidden>
         <circle
-          key={`${cx}${cy}`}
-          cx={cx}
-          cy={cy}
-          r="5.5"
-          fill={full ? "#10160F" : "none"}
-          stroke="#10160F"
-          strokeWidth="2"
+          cx="60"
+          cy="60"
+          r="50"
+          fill="none"
+          stroke="var(--color-page)"
+          strokeWidth="9"
+          strokeDasharray="6 4"
         />
-      ))}
-    </motion.svg>
+        <motion.circle
+          cx="60"
+          cy="60"
+          r="50"
+          fill="none"
+          stroke="var(--color-lime)"
+          strokeWidth="9"
+          strokeLinecap="round"
+          initial={{ pathLength: 0 }}
+          animate={{ pathLength: share }}
+          transition={{ duration: 1.1, delay: 0.3, ease }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        <p className="text-[1.6rem] leading-none tracking-[-0.02em] tabular-nums">
+          {label}
+        </p>
+        <p className="mt-1.5 text-sm text-soil/55">ready to cash out</p>
+      </div>
+    </div>
+  );
+}
+
+/** A cash-out waiting for the user's OK, highlighted at the top of activity. */
+function PendingCashOut({ amount }: { amount: string }) {
+  const [state, setState] = useState<"waiting" | "confirmed" | "cancelled">(
+    "waiting",
+  );
+  return (
+    <AnimatePresence initial={false}>
+      {state !== "cancelled" && (
+        <motion.div
+          layout
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.3, ease }}
+          className="overflow-hidden"
+        >
+          <div className="mb-1 flex items-center gap-3.5 rounded-3xl border border-gold/40 p-3.5">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-page">
+              <Icon name="out" size={17} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate">Cash out {amount} to GTBank</p>
+              <p
+                className={`text-sm ${state === "confirmed" ? "text-gain" : "text-gold"}`}
+              >
+                {state === "confirmed"
+                  ? "Confirmed · on its way"
+                  : "Waiting for you to confirm"}
+              </p>
+            </div>
+            {state === "waiting" && (
+              <div className="flex gap-2">
+                <motion.button
+                  {...press}
+                  onClick={() => setState("confirmed")}
+                  aria-label="Confirm cash out"
+                  className="grid size-10 place-items-center rounded-full bg-lime"
+                >
+                  <Icon name="check" size={18} />
+                </motion.button>
+                <motion.button
+                  {...press}
+                  onClick={() => setState("cancelled")}
+                  aria-label="Cancel cash out"
+                  className="grid size-10 place-items-center rounded-full border border-soil/10"
+                >
+                  <Icon name="close" size={16} />
+                </motion.button>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
