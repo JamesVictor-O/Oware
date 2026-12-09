@@ -64,3 +64,10 @@ export function rateLabel(offRamp: number, market: number, tolerancePct = 1) {
         text: `${gapPct.toFixed(1)}% below market`,
       };
 }
+
+/**
+ * Until an off-ramp partner is connected (CA-3), the sandbox quotes the market rate
+ * minus a typical off-ramp spread. Replace with the partner's live quote.
+ */
+export const SANDBOX_SPREAD_PCT = 0.6;
+export const sandboxOffRampRate = (market: number) => market * (1 - SANDBOX_SPREAD_PCT / 100);

@@ -4,11 +4,13 @@ import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RiseItem, Stagger, press } from "@/components/motion";
 import { HOME_CURRENCIES } from "@/lib/currencies";
-import { SAMPLE_BANKS, SAMPLE_USER } from "@/lib/sample-data";
+import { useApi } from "@/lib/privy/client";
+import { handleProblem } from "@/lib/profile";
+import { SAMPLE_BANKS } from "@/lib/sample-data";
 import { Icon } from "../icons";
 import type { Profile } from "@/lib/profile";
 import { useProfile } from "../app-gate";
-import { useDash } from "../shell";
+import { useDash, useDisplayName } from "../shell";
 import { AccountCard } from "./account-card";
 import { CardHead, PageHead, card } from "../ui";
 
@@ -20,8 +22,12 @@ export function SettingsPage() {
 
 function SettingsForm({ profile }: { profile: Profile }) {
   const { setCur } = useDash();
-  const [name, setName] = useState(SAMPLE_USER.name);
+  const { setProfile } = useProfile();
+  const { name } = useDisplayName();
+  const api = useApi();
   const [handle, setHandle] = useState(profile.handle);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [home, setHome] = useState(profile.home_currency);
   const [notify, setNotify] = useState({
     email: true,
@@ -31,10 +37,30 @@ function SettingsForm({ profile }: { profile: Profile }) {
   const [saved, setSaved] = useState(false);
   const [bankNote, setBankNote] = useState(false);
 
-  const handleError = /^[a-z0-9-]{3,20}$/.test(handle)
-    ? null
-    : "Use 3 to 20 lowercase letters, numbers or dashes.";
-  const touch = () => setSaved(false);
+  const handleError = handleProblem(handle) ?? saveError;
+  const touch = () => {
+    setSaved(false);
+    setSaveError(null);
+  };
+  const changed = handle !== profile.handle || home !== profile.home_currency;
+
+  async function save() {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const { profile: next } = await api<{ profile: Profile }>("/api/profile", {
+        method: "PATCH",
+        body: { handle, home_currency: home },
+      });
+      setProfile(next);
+      setCur(next.home_currency);
+      setSaved(true);
+    } catch (e) {
+      setSaveError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <>
@@ -57,14 +83,11 @@ function SettingsForm({ profile }: { profile: Profile }) {
             </AnimatePresence>
             <motion.button
               {...press}
-              disabled={!!handleError}
-              onClick={() => {
-                setCur(home);
-                setSaved(true);
-              }}
+              disabled={!!handleError || !changed || saving}
+              onClick={save}
               className="h-12 rounded-full bg-lime px-7 font-medium disabled:cursor-not-allowed disabled:bg-white disabled:text-soil/40"
             >
-              Save changes
+              {saving ? "Saving…" : "Save changes"}
             </motion.button>
           </div>
         }
@@ -75,14 +98,10 @@ function SettingsForm({ profile }: { profile: Profile }) {
           <CardHead icon="home" title="Profile" />
           <div className="mt-6 flex flex-col gap-5">
             <Field label="Your name">
-              <input
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  touch();
-                }}
-                className="h-13 w-full rounded-2xl bg-page px-4 outline-none focus:ring-2 focus:ring-lime"
-              />
+              <span className="flex h-13 items-center rounded-2xl bg-page px-4 text-soil/70">
+                {name}
+                <span className="ml-auto text-xs text-soil/40">From your sign-in</span>
+              </span>
             </Field>
             <Field label="Your link" error={handleError}>
               <span className="flex h-13 items-center rounded-2xl bg-page px-4 focus-within:ring-2 focus-within:ring-lime">
@@ -157,7 +176,7 @@ function SettingsForm({ profile }: { profile: Profile }) {
                 </span>
                 <span className="flex-1">
                   {b.name} ••{b.mask}
-                  <span className="block text-sm text-soil/45">{b.holder}</span>
+                  <span className="block text-sm text-soil/45">{name} · sandbox account</span>
                 </span>
                 {i === 0 && (
                   <span className="rounded-full bg-white px-3 py-1 text-xs">

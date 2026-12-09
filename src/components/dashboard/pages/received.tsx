@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RiseItem, Stagger, ease } from "@/components/motion";
-import { DEFAULT_SPLIT, PITS } from "@/lib/split";
-import { SAMPLE_RECEIVED } from "@/lib/sample-data";
+import { DEFAULT_SPLIT, PITS, type SplitRule } from "@/lib/split";
+import { when } from "../dashboard";
+import { useMonthName } from "../data";
 import { Icon } from "../icons";
 import { useDash } from "../shell";
 import {
@@ -19,13 +20,29 @@ import {
 import { PIT_DOT } from "./pits";
 
 export function ReceivedPage() {
-  const { money } = useDash();
-  const [open, setOpen] = useState<string | null>(SAMPLE_RECEIVED[0].id);
+  const { money, activity, profile } = useDash();
+  const [open, setOpen] = useState<string | null>(null);
+  const payments = (activity?.rows ?? [])
+    .filter((r) => r.kind === "in")
+    .map((r) => ({
+      id: r.id,
+      from: r.title,
+      paid: r.detail,
+      token: r.token ?? "USDC",
+      usd: r.usd,
+      when: when(r.at),
+      stocksWaiting: r.stocksWaiting,
+      split: (r.split as SplitRule | null) ?? profile?.split ?? DEFAULT_SPLIT,
+    }));
+  const month = useMonthName();
+  const stats = activity?.stats;
+  const monthIn = stats?.monthIn ?? 0;
+  const vsLast = stats && stats.lastMonthIn > 0 ? ((monthIn - stats.lastMonthIn) / stats.lastMonthIn) * 100 : null;
 
-  const total = SAMPLE_RECEIVED.reduce((s, r) => s + r.ngn, 0);
+  const total = payments.reduce((s, r) => s + r.usd, 0);
   const byToken = Object.entries(
-    SAMPLE_RECEIVED.reduce<Record<string, number>>(
-      (acc, r) => ({ ...acc, [r.token]: (acc[r.token] ?? 0) + r.ngn }),
+    payments.reduce<Record<string, number>>(
+      (acc, r) => ({ ...acc, [r.token]: (acc[r.token] ?? 0) + r.usd }),
       {},
     ),
   ).sort((a, b) => b[1] - a[1]);
@@ -40,27 +57,40 @@ export function ReceivedPage() {
 
       <Stagger className="grid gap-5 md:grid-cols-3" gap={0.06}>
         <RiseItem className="min-w-0 rounded-card bg-lime p-5 sm:p-6 lg:p-7">
-          <p className="text-[15px] text-soil/70">Since 1 December</p>
+          <p className="text-[15px] text-soil/70">
+            {month ? `Since 1 ${month}` : "This month"}
+          </p>
           <p className="mt-3 text-[2.6rem] leading-none tracking-[-0.03em] tabular-nums">
-            {money(total)}
+            {money(monthIn)}
           </p>
           <p className="mt-2 text-sm text-soil/70">
-            <span className="text-gain">+18%</span> vs last month
+            {vsLast !== null ? (
+              <>
+                <span className={vsLast >= 0 ? "text-gain" : "text-loss"}>
+                  {vsLast >= 0 ? "+" : "−"}
+                  {Math.abs(vsLast).toFixed(0)}%
+                </span>{" "}
+                vs last month
+              </>
+            ) : (
+              "Nothing from last month to compare yet"
+            )}
           </p>
         </RiseItem>
         <RiseItem className={card}>
           <p className="text-[15px] text-soil/55">Payments</p>
           <p className="mt-3 text-[2.6rem] leading-none tracking-[-0.03em] tabular-nums">
-            {SAMPLE_RECEIVED.length}
+            {payments.length}
           </p>
           <p className="mt-2 text-sm text-soil/55">
-            About {money(total / SAMPLE_RECEIVED.length)} each
+            {payments.length ? `About ${money(total / payments.length)} each` : "Your first one is a link away"}
           </p>
         </RiseItem>
         <RiseItem className={card}>
           <p className="text-[15px] text-soil/55">Clients paid with</p>
           <div className="mt-4 flex flex-col gap-2.5">
-            {byToken.map(([token, ngn]) => (
+            {byToken.length === 0 && <p className="text-sm text-soil/45">Shows once clients pay you.</p>}
+            {byToken.map(([token, usd]) => (
               <div key={token} className="flex items-center gap-3 text-sm">
                 <TokenLogo symbol={token} size={22} />
                 <span className="w-12">{token}</span>
@@ -68,12 +98,12 @@ export function ReceivedPage() {
                   <motion.span
                     className="block h-full rounded-full bg-board"
                     initial={{ width: 0 }}
-                    animate={{ width: `${(ngn / total) * 100}%` }}
+                    animate={{ width: `${(usd / total) * 100}%` }}
                     transition={{ duration: 0.8, delay: 0.3, ease }}
                   />
                 </span>
                 <span className="w-24 text-right tabular-nums text-soil/60">
-                  {money(ngn)}
+                  {money(usd)}
                 </span>
               </div>
             ))}
@@ -84,8 +114,13 @@ export function ReceivedPage() {
       <Stagger>
         <RiseItem className={card}>
           <CardHead icon="coins" title="Payments" />
+          {activity && payments.length === 0 && (
+            <p className="py-12 text-center text-soil/55">
+              No payments yet. Share your link, and each payment appears here with how it was sown.
+            </p>
+          )}
           <ul className="mt-4 flex flex-col">
-            {SAMPLE_RECEIVED.map((r) => {
+            {payments.map((r) => {
               const isOpen = open === r.id;
               return (
                 <li
@@ -104,16 +139,13 @@ export function ReceivedPage() {
                       </span>
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate">
-                        {r.from}{" "}
-                        <span className="text-soil/45">· {r.place}</span>
-                      </p>
+                      <p className="truncate">{r.from}</p>
                       <p className="truncate text-sm text-soil/45">
-                        Paid {r.paid} in {r.token} · {r.when}
+                        {r.paid ?? `Paid in ${r.token}`} · {r.when}
                       </p>
                     </div>
                     <p className="shrink-0 text-base text-gain tabular-nums sm:text-lg">
-                      +{money(r.ngn)}
+                      +{money(r.usd)}
                     </p>
                     <motion.span
                       animate={{ rotate: isOpen ? 180 : 0 }}
@@ -150,10 +182,10 @@ export function ReceivedPage() {
                                 <span
                                   className={`size-2.5 rounded-full ${PIT_DOT[p.id]}`}
                                 />
-                                {p.name} · {DEFAULT_SPLIT[p.id]}%
+                                {p.name} · {r.split[p.id]}%
                               </span>
                               <p className="mt-1.5 text-lg tabular-nums">
-                                {money((r.ngn * DEFAULT_SPLIT[p.id]) / 100)}
+                                {money((r.usd * r.split[p.id]) / 100)}
                               </p>
                               {p.id === "stocks" && r.stocksWaiting && (
                                 <div className="mt-1.5">

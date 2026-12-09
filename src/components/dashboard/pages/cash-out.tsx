@@ -8,38 +8,39 @@ import {
   localToUsdcUnits,
   planCashOut,
   rateLabel,
+  sandboxOffRampRate,
   usdcUnitsToLocal,
 } from "@/lib/cashout";
-import {
-  SAMPLE_BANKS,
-  SAMPLE_OFFRAMP_NGN,
-  SAMPLE_PITS,
-  SAMPLE_USD_NGN,
-} from "@/lib/sample-data";
+import { SAMPLE_BANKS } from "@/lib/sample-data";
 import { Icon } from "../icons";
+import { useDash, useDisplayName } from "../shell";
 import { PageHead, StatusPill, card } from "../ui";
-
-/* Pit balances as USDC base units (bigint): these are what a cash-out moves */
-const SPEND = localToUsdcUnits(SAMPLE_PITS.spend.ngn, SAMPLE_USD_NGN);
-const DOLLARS = localToUsdcUnits(SAMPLE_PITS.dollars.ngn, SAMPLE_USD_NGN);
 
 const naira = (n: number) => formatMoney(Math.round(n), "ngn");
 const dollars = (units: bigint) =>
   `$${(Number(units) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function CashOutPage() {
+  const { portfolio } = useDash();
+  const { name } = useDisplayName();
+  // Pit balances as USDC base units (bigint): these are what a cash-out moves
+  const SPEND = BigInt(portfolio?.pits.spend.usdc ?? 0);
+  const DOLLARS = BigInt(portfolio?.pits.dollars.usdc ?? 0);
+  // CA-1: live market rate from CoinGecko; the bank rate is the sandbox quote until a partner is live
+  const market = portfolio?.fx.ngn?.perUsd ?? 0;
+  const offRamp = sandboxOffRampRate(market);
   const [amount, setAmount] = useState("");
   const [bank, setBank] = useState(SAMPLE_BANKS[0].id);
   const [stage, setStage] = useState<"form" | "sending" | "done">("form");
 
   const value = Number(amount.replace(/,/g, "")) || 0;
   // The bank pays at the off-ramp rate, so that's what sets how many dollars leave the pits
-  const want = localToUsdcUnits(value, SAMPLE_OFFRAMP_NGN);
+  const want = localToUsdcUnits(value, offRamp);
   const plan = planCashOut(want, SPEND, DOLLARS);
-  const rate = rateLabel(SAMPLE_OFFRAMP_NGN, SAMPLE_USD_NGN);
+  const rate = rateLabel(offRamp, market || 1);
   const chosen = SAMPLE_BANKS.find((b) => b.id === bank)!;
-  const spendNaira = usdcUnitsToLocal(SPEND, SAMPLE_OFFRAMP_NGN);
-  const maxNaira = usdcUnitsToLocal(SPEND + DOLLARS, SAMPLE_OFFRAMP_NGN);
+  const spendNaira = usdcUnitsToLocal(SPEND, offRamp);
+  const maxNaira = usdcUnitsToLocal(SPEND + DOLLARS, offRamp);
 
   function confirm() {
     setStage("sending");
@@ -158,7 +159,7 @@ export function CashOutPage() {
                   <span className="flex-1">
                     {b.name} ••{b.mask}
                     <span className="block text-sm text-soil/45">
-                      {b.holder}
+                      {name} · sandbox account
                     </span>
                   </span>
                   <span
@@ -188,10 +189,10 @@ export function CashOutPage() {
               </StatusPill>
             </div>
             <p className="mt-1.5 text-2xl tracking-[-0.02em] tabular-nums">
-              {formatMoney(SAMPLE_OFFRAMP_NGN, "ngn", { decimals: 2 })}
+              {market ? formatMoney(offRamp, "ngn", { decimals: 2 }) : "—"}
             </p>
             <p className="mt-1 text-sm text-soil/55">
-              Market rate {formatMoney(SAMPLE_USD_NGN, "ngn", { decimals: 2 })}{" "}
+              Market rate {market ? formatMoney(market, "ngn", { decimals: 2 }) : "—"}{" "}
               ·{" "}
               {rate.gapPct <= 0
                 ? "at or above market"
@@ -257,7 +258,7 @@ export function CashOutPage() {
                   : "Enter an amount"}
             </motion.button>
             <p className="mt-3 text-center text-xs text-soil/45">
-              Sandbox for now: no real money moves yet.
+              Sandbox for now: the bank rate is simulated and no real money moves yet.
             </p>
           </div>
         </RiseItem>

@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import {
   AnimatedNumber,
   RiseItem,
@@ -12,7 +11,7 @@ import {
 } from "@/components/motion";
 import { formatMoney } from "@/lib/currencies";
 import { DEFAULT_SPLIT, PITS } from "@/lib/split";
-import { SAMPLE_ACTIVITY, SAMPLE_PITS, SAMPLE_USER } from "@/lib/sample-data";
+import { useMonthFx, useMonthName } from "./data";
 import { Icon } from "./icons";
 import { useDash } from "./shell";
 import {
@@ -24,22 +23,28 @@ import {
   initials,
 } from "./ui";
 
-/* Sample month figures until payments come from the database */
-const RECEIVED_THIS_MONTH = 560_000;
-const RECEIVED_GOAL = 800_000;
-const CASHED_OUT_THIS_MONTH = 45_000;
-const PENDING_CASH_OUT = 60_000;
+const pct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}%`;
 
 export function Dashboard() {
-  const { cur, hidden, setHidden, local, money, short } = useDash();
-  const total = Object.values(SAMPLE_PITS).reduce((s, p) => s + p.ngn, 0);
-  const growing = total - SAMPLE_PITS.spend.ngn;
-  const big = (ngn: number) =>
+  const { cur, hidden, setHidden, ready, local, money, short, profile, portfolio, activity } = useDash();
+  const split = profile?.split ?? DEFAULT_SPLIT;
+  const handle = profile?.handle ?? "";
+  const pits = portfolio?.pits;
+  const total = portfolio?.totalUsd ?? 0;
+  const growing = total - (pits?.spend.usd ?? 0);
+  const month = useMonthName();
+  const stats = activity?.stats;
+  const monthIn = stats?.monthIn ?? 0;
+  const monthOut = stats?.monthOut ?? 0;
+  const vsLast = stats && stats.lastMonthIn > 0 ? ((monthIn - stats.lastMonthIn) / stats.lastMonthIn) * 100 : null;
+  const big = (usd: number) =>
     hidden ? (
       "••••••"
+    ) : !ready ? (
+      <span className="text-soil/25">—</span>
     ) : (
       <AnimatedNumber
-        value={local(ngn)}
+        value={local(usd)}
         swapKey={cur}
         format={(n) => formatMoney(Math.round(n), cur)}
       />
@@ -55,9 +60,9 @@ export function Dashboard() {
             <div className="sm:text-right">
               <p className="text-sm text-soil/55">Your payment link</p>
               <div className="mt-1 flex items-center gap-2 text-lg tracking-[-0.01em] sm:justify-end sm:text-xl">
-                oware.to/{SAMPLE_USER.handle}
+                oware.to/{handle}
                 <CopyIconButton
-                  text={`https://oware.to/${SAMPLE_USER.handle}`}
+                  text={typeof window === "undefined" ? "" : `${window.location.origin}/pay/${handle}`}
                   label="Copy payment link"
                 />
               </div>
@@ -165,9 +170,13 @@ export function Dashboard() {
             <p className="text-[clamp(2.25rem,4vw,3.25rem)] leading-none tracking-[-0.03em] tabular-nums">
               {big(growing)}
             </p>
-            <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-gain">
-              +9.2% since June
-            </span>
+            {portfolio?.growing24h != null && (
+              <span
+                className={`rounded-full bg-white px-3 py-1 text-xs font-medium ${portfolio.growing24h >= 0 ? "text-gain" : "text-loss"}`}
+              >
+                {pct(portfolio.growing24h)} today
+              </span>
+            )}
           </div>
 
           <div className="relative mt-auto grid grid-cols-3 gap-2 pt-7 sm:gap-2.5 sm:pt-8">
@@ -180,16 +189,12 @@ export function Dashboard() {
                   <span className="truncate">
                     {PITS.find((p) => p.id === id)!.name}
                   </span>
-                  <span className="font-medium">{DEFAULT_SPLIT[id]}%</span>
+                  <span className="font-medium">{split[id]}%</span>
                 </div>
                 {/* Full amount where it fits, short form (₦1.24M) on phones */}
                 <p className="mt-2 truncate text-lg tabular-nums">
-                  <span className="sm:hidden">
-                    {short(SAMPLE_PITS[id].ngn)}
-                  </span>
-                  <span className="hidden sm:inline">
-                    {money(SAMPLE_PITS[id].ngn)}
-                  </span>
+                  <span className="sm:hidden">{short(pits?.[id].usd ?? 0)}</span>
+                  <span className="hidden sm:inline">{money(pits?.[id].usd ?? 0)}</span>
                 </p>
               </div>
             ))}
@@ -200,24 +205,21 @@ export function Dashboard() {
       {/* Row 2: spend, received, activity */}
       <Stagger className="grid gap-5 md:grid-cols-2 xl:grid-cols-3" gap={0.07}>
         <RiseItem className={`${card} flex flex-col`}>
-          <CardHead icon="bag" title="Spend" right={<Pill>December</Pill>} />
+          <CardHead icon="bag" title="Spend" right={<Pill>{month ?? "This month"}</Pill>} />
           <SpendRing
-            left={SAMPLE_PITS.spend.ngn}
-            out={CASHED_OUT_THIS_MONTH}
-            label={money(SAMPLE_PITS.spend.ngn)}
+            left={pits?.spend.usd ?? 0}
+            out={monthOut}
+            label={money(pits?.spend.usd ?? 0)}
           />
-          <p className="mx-auto mt-5 flex items-center gap-2 rounded-full border border-soil/10 px-4 py-2 text-sm">
-            <Icon name="spark" size={14} />
-            Cash-outs are down <span className="text-gain">8.4%</span>
-          </p>
+          <CurrencyMonth cur={cur} />
           <div className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-2 text-sm text-soil/70">
             <span className="flex items-center gap-2">
               <span className="size-2.5 rounded-full bg-lime" /> Ready{" "}
-              {money(SAMPLE_PITS.spend.ngn)}
+              {money(pits?.spend.usd ?? 0)}
             </span>
             <span className="flex items-center gap-2">
               <span className="size-2.5 rounded-full bg-page ring-1 ring-soil/15" />{" "}
-              Cashed out {money(CASHED_OUT_THIS_MONTH)}
+              Cashed out {money(monthOut)}
             </span>
           </div>
         </RiseItem>
@@ -226,36 +228,27 @@ export function Dashboard() {
           <CardHead
             icon="coins"
             title="Received"
-            right={
-              <div className="flex flex-col items-end gap-1.5">
-                <span className="flex items-center gap-1.5 text-lg">
-                  <Icon name="target" size={18} />
-                  {money(RECEIVED_GOAL)}
-                </span>
-                <span className="h-1.5 w-24 overflow-hidden rounded-full bg-page">
-                  <motion.span
-                    className="block h-full rounded-full bg-gold"
-                    initial={{ width: 0 }}
-                    animate={{
-                      width: `${(RECEIVED_THIS_MONTH / RECEIVED_GOAL) * 100}%`,
-                    }}
-                    transition={{ duration: 0.9, delay: 0.4, ease }}
-                  />
-                </span>
-              </div>
-            }
+            right={<Pill>{stats ? `${stats.monthCount} this month` : "This month"}</Pill>}
           />
           <Link href="/app/received" className="mt-5 block w-fit">
             <p className="text-[2.6rem] leading-none tracking-[-0.03em] tabular-nums">
-              {money(RECEIVED_THIS_MONTH)}
+              {money(monthIn)}
             </p>
           </Link>
           <p className="mt-2 text-sm text-soil/55">
-            <span className="text-gain">+18%</span> vs last month
+            {vsLast !== null ? (
+              <>
+                <span className={vsLast >= 0 ? "text-gain" : "text-loss"}>{pct(vsLast)}</span> vs last month
+              </>
+            ) : monthIn > 0 ? (
+              "Your first month on Oware"
+            ) : (
+              "Nothing yet. Share your link to get paid."
+            )}
           </p>
           <div className="mt-6 flex flex-col gap-4">
             {PITS.map((p, i) => {
-              const share = DEFAULT_SPLIT[p.id];
+              const share = split[p.id];
               const lead = p.id === "spend";
               return (
                 <div key={p.id}>
@@ -264,7 +257,7 @@ export function Dashboard() {
                   >
                     <span>{p.name}</span>
                     <span className="tabular-nums">
-                      {money((RECEIVED_THIS_MONTH * share) / 100)}
+                      {money((monthIn * share) / 100)}
                     </span>
                   </div>
                   <div className="relative mt-2 h-2.5 rounded-full bg-page">
@@ -308,24 +301,26 @@ export function Dashboard() {
             }
           />
           <div className="mt-4 flex flex-col">
-            <PendingCashOut amount={money(PENDING_CASH_OUT)} />
-            {SAMPLE_ACTIVITY.slice(0, 4).map((t) => (
+            {activity && activity.rows.length === 0 && (
+              <p className="py-10 text-center text-soil/55">
+                No activity yet. Payments show up here the moment they land.
+              </p>
+            )}
+            {activity?.rows.slice(0, 4).map((t) => (
               <div
                 key={t.id}
                 className="flex items-center gap-3.5 border-b border-soil/[0.06] py-3.5 last:border-0"
               >
                 <span className="grid size-11 shrink-0 place-items-center rounded-full border border-soil/10 text-sm font-medium">
                   {t.kind === "in" ? (
-                    initials(t.who)
+                    initials(t.title)
                   ) : (
                     <Icon name={t.kind === "out" ? "out" : "coins"} size={17} />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate">{t.who}</p>
-                  <p className="truncate text-sm text-soil/45">
-                    {t.day}, {t.when}
-                  </p>
+                  <p className="truncate">{t.title}</p>
+                  <p className="truncate text-sm text-soil/45">{when(t.at)}</p>
                 </div>
                 <p
                   className={`shrink-0 tabular-nums ${
@@ -337,7 +332,7 @@ export function Dashboard() {
                   }`}
                 >
                   {t.kind === "in" ? "+" : t.kind === "out" ? "−" : ""}
-                  {money(t.ngn)}
+                  {money(t.usd)}
                 </p>
               </div>
             ))}
@@ -358,7 +353,7 @@ function SpendRing({
   out: number;
   label: string;
 }) {
-  const share = left / (left + out);
+  const share = left + out > 0 ? left / (left + out) : 0;
   return (
     <div className="relative mx-auto mt-6 size-48">
       <svg viewBox="0 0 120 120" className="size-full -rotate-90" aria-hidden>
@@ -394,59 +389,40 @@ function SpendRing({
   );
 }
 
-/** A cash-out waiting for the user's OK, highlighted at the top of activity. */
-function PendingCashOut({ amount }: { amount: string }) {
-  const [state, setState] = useState<"waiting" | "confirmed" | "cancelled">(
-    "waiting",
-  );
+/** "Today, 11:42" / "Yesterday, 16:20" / "5 Dec, 10:05" in the viewer's time zone. */
+export function when(iso: string) {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const day = (x: Date) => x.toDateString();
+  const now = new Date();
+  const yesterday = new Date(now.getTime() - 86_400_000);
+  if (day(d) === day(now)) return `Today, ${time}`;
+  if (day(d) === day(yesterday)) return `Yesterday, ${time}`;
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
+}
+
+const CURRENCY_NAME: Record<string, string> = { ngn: "Naira", ghs: "Cedi", kes: "Shilling" };
+const shortDay = (day: string) => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+/** PRD DB-3: the local currency against the dollar this month (CoinGecko, or Oware's snapshots). */
+function CurrencyMonth({ cur }: { cur: string }) {
+  const { data, error } = useMonthFx(cur);
+  const name = CURRENCY_NAME[cur] ?? cur.toUpperCase();
+  let text: React.ReactNode = "Checking the dollar rate…";
+  if (error) text = "Dollar rate history isn't available right now";
+  else if (data && data.vsUsdPct === null)
+    text = `Tracking ${name.toLowerCase()} vs dollar ${data.from ? `since ${shortDay(data.from.day)}` : "from today"}`;
+  else if (data && data.vsUsdPct !== null)
+    text = (
+      <>
+        {name} vs dollar, 30 days:{" "}
+        <span className={data.vsUsdPct >= 0 ? "text-gain" : "text-loss"}>{pct(data.vsUsdPct)}</span>
+      </>
+    );
   return (
-    <AnimatePresence initial={false}>
-      {state !== "cancelled" && (
-        <motion.div
-          layout
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.3, ease }}
-          className="overflow-hidden"
-        >
-          <div className="mb-1 flex items-center gap-3.5 rounded-3xl border border-gold/40 p-3.5">
-            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-page">
-              <Icon name="out" size={17} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate">Cash out {amount} to GTBank</p>
-              <p
-                className={`text-sm ${state === "confirmed" ? "text-gain" : "text-gold"}`}
-              >
-                {state === "confirmed"
-                  ? "Confirmed · on its way"
-                  : "Waiting for you to confirm"}
-              </p>
-            </div>
-            {state === "waiting" && (
-              <div className="flex gap-2">
-                <motion.button
-                  {...press}
-                  onClick={() => setState("confirmed")}
-                  aria-label="Confirm cash out"
-                  className="grid size-10 place-items-center rounded-full bg-lime"
-                >
-                  <Icon name="check" size={18} />
-                </motion.button>
-                <motion.button
-                  {...press}
-                  onClick={() => setState("cancelled")}
-                  aria-label="Cancel cash out"
-                  className="grid size-10 place-items-center rounded-full border border-soil/10"
-                >
-                  <Icon name="close" size={16} />
-                </motion.button>
-              </div>
-            )}
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <p className="mx-auto mt-5 flex items-center gap-2 rounded-full border border-soil/10 px-4 py-2 text-center text-sm">
+      <Icon name="spark" size={14} />
+      <span>{text}</span>
+    </p>
   );
 }

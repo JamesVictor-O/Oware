@@ -4,13 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { RiseItem, Stagger, ease, press } from "@/components/motion";
-import { getCurrency } from "@/lib/currencies";
-import {
-  SAMPLE_FX,
-  SAMPLE_LINKS,
-  SAMPLE_USER,
-  type InvoiceLink,
-} from "@/lib/sample-data";
+import { formatMoney, getCurrency } from "@/lib/currencies";
+import { useApi } from "@/lib/privy/client";
+import { useInvoices, type Invoice } from "../data";
 import { Icon } from "../icons";
 import { useDash } from "../shell";
 import {
@@ -36,20 +32,24 @@ const STATUS = {
   expired: { tone: "off", label: "Expired" },
 } as const;
 
-const base = `oware.to/${SAMPLE_USER.handle}`;
-
-function expiryDate(e: Expiry) {
-  if (e === "never") return undefined;
-  const days = { "1d": 1, "7d": 7, "30d": 30 }[e];
-  return new Date(Date.now() + days * 86_400_000).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-  });
-}
+const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  return d.toDateString() === new Date().toDateString()
+    ? "Today"
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+};
 
 export function LinksPage() {
-  const { cur, money } = useDash();
-  const [links, setLinks] = useState<InvoiceLink[]>(SAMPLE_LINKS);
+  const { cur, profile } = useDash();
+  const api = useApi();
+  const remote = useInvoices();
+  const [created, setCreated] = useState<Invoice[]>([]);
+  const links = [...created, ...(remote.data?.invoices ?? []).filter((i) => !created.some((c) => c.id === i.id))];
+  const [busy, setBusy] = useState(false);
+  const handle = profile?.handle ?? "";
+  const base = `oware.to/${handle}`;
+  const payUrl = (suffix = "") =>
+    typeof window === "undefined" ? "" : `${window.location.origin}/pay/${handle}${suffix}`;
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [expiry, setExpiry] = useState<Expiry>("7d");
@@ -57,31 +57,31 @@ export function LinksPage() {
   const [fresh, setFresh] = useState<string | null>(null);
   const symbol = getCurrency(cur)?.symbol.trim() ?? cur.toUpperCase();
 
-  function create() {
+  async function create() {
     const value = Number(amount.replace(/,/g, ""));
     if (!(value > 0)) return setError("Enter an amount above zero.");
     if (!note.trim())
       return setError("Add a note so your client knows what it's for.");
-    const id = `inv-${String(15 + links.length - SAMPLE_LINKS.length).padStart(3, "0")}`;
-    setLinks((l) => [
-      {
-        id,
-        note: note.trim(),
-        ngn: Math.round(value / SAMPLE_FX[cur].rate),
-        status: "waiting",
-        created: "Just now",
-        expires: expiryDate(expiry),
-      },
-      ...l,
-    ]);
-    setFresh(id);
-    setAmount("");
-    setNote("");
+    setBusy(true);
     setError(null);
+    try {
+      const { invoice } = await api<{ invoice: Invoice }>("/api/invoices", {
+        method: "POST",
+        body: { amount: value, currency: cur, note: note.trim(), expiry },
+      });
+      setCreated((c) => [invoice, ...c]);
+      setFresh(invoice.id);
+      setAmount("");
+      setNote("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function share() {
-    const url = `https://${base}`;
+    const url = payUrl();
     if (navigator.share)
       await navigator
         .share({ title: "Pay me with Oware", url })
@@ -109,7 +109,7 @@ export function LinksPage() {
             currency.
           </p>
           <div className="mt-auto flex flex-wrap gap-2.5 pt-8">
-            <CopyButtonLarge text={`https://${base}`} />
+            <CopyButtonLarge text={payUrl()} />
             <motion.button
               {...press}
               onClick={share}
@@ -119,7 +119,7 @@ export function LinksPage() {
             </motion.button>
             <motion.div {...press}>
               <Link
-                href={`/pay/${SAMPLE_USER.handle}`}
+                href={`/pay/${handle}`}
                 className="flex h-12 items-center gap-2 rounded-full px-4 font-medium text-clay/80 hover:text-clay"
               >
                 See it as a client <Icon name="out" size={16} />
@@ -181,9 +181,10 @@ export function LinksPage() {
               <motion.button
                 {...press}
                 type="submit"
-                className="h-12 rounded-full bg-lime px-7 font-medium"
+                disabled={busy}
+                className="h-12 rounded-full bg-lime px-7 font-medium disabled:opacity-60"
               >
-                Create link
+                {busy ? "Creating…" : "Create link"}
               </motion.button>
             </div>
           </form>
@@ -199,6 +200,12 @@ export function LinksPage() {
               <span className="text-sm text-soil/55">{links.length} links</span>
             }
           />
+          {remote.data && links.length === 0 && (
+            <p className="py-10 text-center text-soil/55">
+              No invoice links yet. Create one above for a fixed amount.
+            </p>
+          )}
+          {remote.error && <p className="py-6 text-center text-sm text-loss">{remote.error}</p>}
           <ul className="mt-4 flex flex-col">
             <AnimatePresence initial={false}>
               {links.map((l) => (
@@ -218,13 +225,13 @@ export function LinksPage() {
                     <div className="min-w-0">
                       <p className="truncate">{l.note}</p>
                       <p className="truncate text-sm text-soil/45">
-                        {base}/{l.id} · {l.created}
-                        {l.expires &&
-                          ` · ${l.status === "expired" ? "expired" : "expires"} ${l.expires}`}
+                        {base}/{l.id} · {shortDate(l.createdAt)}
+                        {l.expiresAt &&
+                          ` · ${l.status === "expired" ? "expired" : "expires"} ${shortDate(l.expiresAt)}`}
                       </p>
                     </div>
                     <p className="text-right text-lg tabular-nums sm:text-left">
-                      {money(l.ngn)}
+                      {formatMoney(l.amount, l.currency)}
                     </p>
                     <div>
                       <StatusPill tone={STATUS[l.status].tone}>
@@ -234,7 +241,7 @@ export function LinksPage() {
                     <div className="justify-self-end">
                       {l.status === "waiting" ? (
                         <CopyIconButton
-                          text={`https://${base}/${l.id}`}
+                          text={payUrl(`?invoice=${l.id}`)}
                           label={`Copy link for ${l.note}`}
                         />
                       ) : (

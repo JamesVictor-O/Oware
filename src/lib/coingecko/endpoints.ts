@@ -28,11 +28,21 @@ export function marketChart(id: string, vs: string, days: number | "max") {
 
 /* ---------- Onchain (GeckoTerminal) data on Solana ---------- */
 
-/** Prices in USD for up to 30 Solana mint addresses, including long-tail tokens */
+export type OnchainPrices = {
+  data: {
+    attributes: {
+      token_prices: Record<string, string>;
+      h24_price_change_percentage?: Record<string, string | null>;
+      total_reserve_in_usd?: Record<string, string | null>;
+    };
+  };
+};
+
+/** Prices in USD for up to 100 Solana mint addresses (Analyst plan), including long-tail tokens */
 export function onchainTokenPrices(mints: string[]) {
-  return cg<{ data: { attributes: { token_prices: Record<string, string> } } }>(
+  return cg<OnchainPrices>(
     `/onchain/simple/networks/${SOLANA_NETWORK}/token_price/${mints.join(",")}`,
-    { include_market_cap: true, include_total_reserve_in_usd: true },
+    { include_market_cap: true, include_total_reserve_in_usd: true, include_24hr_price_change: true },
     { revalidate: 10 },
   );
 }
@@ -68,14 +78,34 @@ export function onchainTokenPools(mint: string) {
 
 /* ---------- Real-world assets (tokenized stocks and gold) ---------- */
 
-export function rwaList() {
-  return cg<unknown>("/rwas/list", {}, { revalidate: 3600 });
+export type RwaAssetType = "stock" | "commodity" | "etf";
+
+export type RwaListItem = { id: string; symbol: string; name: string; asset_type: RwaAssetType };
+
+export function rwaList(asset_type?: RwaAssetType) {
+  return cg<RwaListItem[]>("/rwas/list", { asset_type }, { revalidate: 3600 });
 }
 
-export function rwaMarkets(query: Record<string, string> = {}) {
-  return cg<unknown>("/rwas/markets", query, { revalidate: 120 });
+export type RwaMarket = RwaListItem & {
+  image?: string;
+  tokenized_market_data?: { current_price: number | null; market_cap: number | null; total_volume: number | null };
+};
+
+export function rwaMarkets(query: { asset_type?: RwaAssetType; ids?: string; order?: string; per_page?: number } = {}) {
+  return cg<RwaMarket[]>("/rwas/markets", query, { revalidate: 300 });
 }
 
+export type RwaDetail = RwaListItem & {
+  tokens?: {
+    id: string;
+    symbol: string;
+    name: string;
+    platforms: Record<string, string>;
+    issuer_details?: { id: string; name: string };
+  }[];
+};
+
+/** Metadata and the tokens tracking an RWA, with each token's contract address per chain */
 export function rwaDetail(id: string) {
-  return cg<unknown>(`/rwas/${id}`, {}, { revalidate: 600 });
+  return cg<RwaDetail>(`/rwas/${id}`, { tokens: true }, { revalidate: 3600 });
 }

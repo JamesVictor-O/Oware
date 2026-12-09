@@ -20,22 +20,32 @@ import { CoingeckoAttribution } from "@/components/brand/attribution";
 import { AppIcon } from "@/components/brand/logo";
 import { ease, press } from "@/components/motion";
 import { formatMoney, getCurrency } from "@/lib/currencies";
-import { SAMPLE_FX, SAMPLE_USER } from "@/lib/sample-data";
+import { usePrivy } from "@privy-io/react-auth";
+import type { Profile } from "@/lib/profile";
+import { useProfile } from "./app-gate";
+import { useActivity, usePortfolio, type ActivityResponse, type Portfolio } from "./data";
 import { Icon, type IconName } from "./icons";
 
-/* ---------- Shared state: display currency and hidden amounts ---------- */
+/* ---------- Shared state: live data, display currency and hidden amounts ---------- */
 
 type Dash = {
   cur: string;
   setCur: (c: string) => void;
   hidden: boolean;
   setHidden: (h: boolean | ((h: boolean) => boolean)) => void;
-  /** NGN → display currency, as a number */
-  local: (ngn: number) => number;
-  /** NGN → formatted display amount, masked when hidden */
-  money: (ngn: number) => string;
-  /** NGN → short display amount for tight spaces, e.g. ₦1.24M */
-  short: (ngn: number) => string;
+  /** False until live rates arrive: show placeholders instead of numbers */
+  ready: boolean;
+  /** USD → display currency, as a number (live CoinGecko rate) */
+  local: (usd: number) => number;
+  /** USD → formatted display amount, masked when hidden */
+  money: (usd: number) => string;
+  /** USD → short display amount for tight spaces, e.g. ₦1.24M */
+  short: (usd: number) => string;
+  profile: Profile | null;
+  portfolio: Portfolio | null;
+  portfolioError: string | null;
+  activity: ActivityResponse | null;
+  refresh: () => void;
 };
 
 const DashContext = createContext<Dash | null>(null);
@@ -44,6 +54,16 @@ export function useDash() {
   const ctx = use(DashContext);
   if (!ctx) throw new Error("useDash must be used inside <DashboardShell>");
   return ctx;
+}
+
+/** Display name from the sign-in account: Google name, else the link handle. */
+export function useDisplayName() {
+  const { user } = usePrivy();
+  const { profile } = useProfile();
+  const name = user?.google?.name || profile?.handle || "there";
+  const parts = name.split(/[\s-]+/).filter(Boolean);
+  const initials = (parts.length > 1 ? parts[0][0] + parts.at(-1)![0] : name.slice(0, 2)).toUpperCase();
+  return { name, first: parts[0] ?? name, initials };
 }
 
 /* ---------- Shell ---------- */
@@ -58,36 +78,61 @@ const TABS: { label: string; href: string; icon: IconName }[] = [
 ];
 
 export function DashboardShell({ children }: { children: ReactNode }) {
-  const [cur, setCur] = useState(SAMPLE_USER.home);
+  const { profile } = useProfile();
+  const [picked, setCur] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const cur = picked ?? profile?.home_currency ?? "ngn";
+  const portfolio = usePortfolio(!!profile);
+  const activity = useActivity(!!profile);
+  const { refresh: refreshPortfolio } = portfolio;
+  const { refresh: refreshActivity } = activity;
 
   const value = useMemo<Dash>(() => {
-    const rate = SAMPLE_FX[cur].rate;
+    const rate = portfolio.data?.fx[cur]?.perUsd ?? null;
+    const ready = rate !== null;
+    const local = (usd: number) => usd * (rate ?? 0);
     return {
       cur,
       setCur,
       hidden,
       setHidden,
-      local: (ngn) => ngn * rate,
-      short: (ngn) => {
+      ready,
+      local,
+      short: (usd) => {
         if (hidden) return "•••";
+        if (!ready) return "—";
         const sym = getCurrency(cur)?.symbol ?? "";
         const n = new Intl.NumberFormat("en-US", {
           notation: "compact",
           maximumFractionDigits: 2,
-        }).format(ngn * rate);
+        }).format(local(usd));
         return `${sym}${n}`;
       },
-      money: (ngn) =>
-        hidden ? "••••••" : formatMoney(Math.round(ngn * rate), cur),
+      money: (usd) => (hidden ? "••••••" : ready ? formatMoney(Math.round(local(usd)), cur) : "—"),
+      profile,
+      portfolio: portfolio.data,
+      portfolioError: portfolio.error,
+      activity: activity.data,
+      refresh: () => {
+        refreshPortfolio();
+        refreshActivity();
+      },
     };
-  }, [cur, hidden]);
+  }, [cur, hidden, profile, portfolio.data, portfolio.error, activity.data, refreshPortfolio, refreshActivity]);
 
   return (
     <DashContext value={value}>
       <div className="font-dash min-h-screen overflow-x-clip bg-page text-soil">
         <div className="mx-auto flex max-w-[90rem] flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
           <TopBar />
+          {portfolio.error && !portfolio.data && (
+            <p role="alert" className="rounded-2xl bg-gold/15 px-4 py-3 text-sm">
+              We couldn&apos;t load live prices: {portfolio.error}{" "}
+              <button onClick={value.refresh} className="font-medium underline underline-offset-4">
+                Try again
+              </button>
+            </p>
+          )}
           {children}
           <footer className="flex justify-end pb-2">
             <CoingeckoAttribution />
@@ -105,7 +150,7 @@ function TopBar() {
   const [scrolled, setScrolled] = useState(false);
   useMotionValueEvent(scrollY, "change", (y) => setScrolled(y > 8));
   const [open, setOpen] = useState(false);
-  const first = SAMPLE_USER.name.split(" ")[0];
+  const { name, first, initials } = useDisplayName();
   const onSettings = path.startsWith("/app/settings");
   const isActive = (href: string) =>
     href === "/app" ? path === "/app" : path.startsWith(href);
@@ -181,17 +226,6 @@ function TopBar() {
           >
             <Icon name="search" size={19} />
           </motion.button>
-          <motion.button
-            {...press}
-            aria-label="3 new notifications"
-            className="flex h-10 items-center gap-1.5 rounded-full bg-white px-3 sm:h-12 sm:gap-2 sm:px-4.5"
-          >
-            <span className="relative">
-              <Icon name="bell" size={19} />
-              <span className="absolute -top-0.5 right-0 size-2 rounded-full bg-loss ring-2 ring-white" />
-            </span>
-            <span className="text-[15px] font-medium">3</span>
-          </motion.button>
           <motion.div {...press} className="hidden sm:block">
             <Link
               href="/app/settings"
@@ -201,7 +235,7 @@ function TopBar() {
                 onSettings ? "ring-2 ring-lime" : ""
               }`}
             >
-              {SAMPLE_USER.initials}
+              {initials}
             </Link>
           </motion.div>
           <MenuButton open={open} onClick={() => setOpen((o) => !o)} />
@@ -282,10 +316,10 @@ function TopBar() {
                 }`}
               >
                 <span className="grid size-10 place-items-center rounded-full bg-board text-sm font-medium text-lime">
-                  {SAMPLE_USER.initials}
+                  {initials}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate">{SAMPLE_USER.name}</span>
+                  <span className="block truncate">{name}</span>
                   <span className="block truncate text-sm text-soil/55">
                     Profile and settings
                   </span>

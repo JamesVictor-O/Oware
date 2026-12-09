@@ -15,6 +15,12 @@ export function errorResponse(e: unknown) {
     );
     return Response.json({ error: "The database isn't set up on this server yet." }, { status: 503 });
   }
+  // Table missing: a migration in supabase/migrations hasn't been run yet
+  const code = (e as { code?: string })?.code;
+  if (code === "42P01" || code === "PGRST205") {
+    console.error(`Supabase table missing (${(e as Error).message}). Run the latest file in supabase/migrations.`);
+    return Response.json({ error: "The database needs an update. Run the latest Supabase migration." }, { status: 503 });
+  }
   if (e instanceof ZodError) {
     return Response.json({ error: e.issues[0]?.message ?? "Something in the form isn't right." }, { status: 400 });
   }

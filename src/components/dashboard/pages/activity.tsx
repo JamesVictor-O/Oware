@@ -3,12 +3,36 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ease } from "@/components/motion";
-import { SAMPLE_ACTIVITY, type Activity } from "@/lib/sample-data";
+import type { ActivityRow } from "../data";
 import { Icon } from "../icons";
 import { useDash } from "../shell";
 import { PageHead, Segmented, card, initials } from "../ui";
 
-type Filter = "all" | Activity["kind"];
+type Day = "Today" | "Yesterday" | "Earlier";
+type Item = { id: string; kind: ActivityRow["kind"]; who: string; what: string; usd: number; when: string; day: Day };
+type Filter = "all" | Item["kind"];
+
+/** Ledger row → list item, with the day group and time in the viewer's time zone. */
+function toItem(r: ActivityRow): Item {
+  const d = new Date(r.at);
+  const now = new Date();
+  const day: Day =
+    d.toDateString() === now.toDateString()
+      ? "Today"
+      : d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()
+        ? "Yesterday"
+        : "Earlier";
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return {
+    id: r.id,
+    kind: r.kind,
+    who: r.title,
+    what: r.detail ?? "",
+    usd: r.usd,
+    when: day === "Earlier" ? `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}` : time,
+    day,
+  };
+}
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
@@ -17,15 +41,16 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "sow", label: "Investing" },
 ];
 
-const DAYS: Activity["day"][] = ["Today", "Yesterday", "Earlier"];
+const DAYS: Day[] = ["Today", "Yesterday", "Earlier"];
 
 export function ActivityPage() {
-  const { money } = useDash();
+  const { money, activity } = useDash();
+  const all = (activity?.rows ?? []).map(toItem);
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
 
   const query = q.trim().toLowerCase();
-  const rows = SAMPLE_ACTIVITY.filter(
+  const rows = all.filter(
     (a) =>
       (filter === "all" || a.kind === filter) &&
       (!query ||
@@ -34,10 +59,10 @@ export function ActivityPage() {
   );
   const totalIn = rows
     .filter((a) => a.kind === "in")
-    .reduce((s, a) => s + a.ngn, 0);
+    .reduce((s, a) => s + a.usd, 0);
   const totalOut = rows
     .filter((a) => a.kind === "out")
-    .reduce((s, a) => s + a.ngn, 0);
+    .reduce((s, a) => s + a.usd, 0);
 
   return (
     <>
@@ -79,7 +104,13 @@ export function ActivityPage() {
           <span className="text-soil/55">{rows.length} items</span>
         </div>
 
-        {rows.length === 0 ? (
+        {!activity ? (
+          <p className="py-14 text-center text-soil/55">Loading your activity…</p>
+        ) : all.length === 0 ? (
+          <p className="py-14 text-center text-soil/55">
+            No activity yet. Payments, cash outs and buys show up here as they happen.
+          </p>
+        ) : rows.length === 0 ? (
           <p className="py-14 text-center text-soil/55">
             Nothing matches that. Try another word or filter.
           </p>
@@ -141,7 +172,7 @@ export function ActivityPage() {
                               : t.kind === "out"
                                 ? "−"
                                 : ""}
-                            {money(t.ngn)}
+                            {money(t.usd)}
                           </p>
                           <p className="text-xs text-soil/45">{t.when}</p>
                         </div>

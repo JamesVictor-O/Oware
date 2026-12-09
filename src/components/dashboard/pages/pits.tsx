@@ -12,7 +12,10 @@ import {
   type PitId,
   type SplitRule,
 } from "@/lib/split";
-import { SAMPLE_PITS } from "@/lib/sample-data";
+import { useApi } from "@/lib/privy/client";
+import type { Profile } from "@/lib/profile";
+import { useProfile } from "../app-gate";
+import type { Portfolio } from "../data";
 import { Icon } from "../icons";
 import { useDash } from "../shell";
 import { CurrencySwitch, PageHead, StatusPill, card } from "../ui";
@@ -24,11 +27,27 @@ export const PIT_DOT: Record<PitId, string> = {
   gold: "bg-gold",
 };
 
-const EXAMPLE_PAYMENT = 50_000;
+/** A round example payment per currency for the split preview */
+const EXAMPLE: Record<string, number> = { ngn: 100_000, ghs: 1_000, kes: 10_000 };
 const noop = () => () => {};
 
+const num = (n: number, max = 2) => n.toLocaleString("en-US", { maximumFractionDigits: max });
+
+/** One honest line under each pit, from the live portfolio. */
+function pitNote(id: PitId, p: Portfolio | null): string {
+  if (!p) return "Loading…";
+  if (id === "spend") return "Ready to cash out";
+  if (id === "dollars") return `Held as ${num(Number(p.pits.dollars.usdc) / 1e6)} USDC`;
+  const asset = p.pits[id].asset;
+  if (!asset) return "Not set up yet";
+  const move =
+    asset.change24h == null ? "" : ` · ${asset.change24h >= 0 ? "up" : "down"} ${Math.abs(asset.change24h).toFixed(1)}% today`;
+  return asset.amount > 0 ? `${num(asset.amount, 4)} ${asset.symbol}${move}` : `No ${asset.symbol} yet${move}`;
+}
+
 export function PitsPage() {
-  const { cur, hidden, local, money } = useDash();
+  const { cur, hidden, ready, local, profile, portfolio } = useDash();
+  const split = profile?.split ?? DEFAULT_SPLIT;
   // Read the clock on the client only, so the server render never disagrees with it
   const marketOpen = useSyncExternalStore(
     noop,
@@ -60,15 +79,17 @@ export function PitsPage() {
               <span
                 className={`rounded-full px-3 py-1 text-xs font-medium ${p.id === "spend" ? "bg-white/50" : "bg-page"}`}
               >
-                {DEFAULT_SPLIT[p.id]}% of pay
+                {split[p.id]}% of pay
               </span>
             </div>
             <p className="mt-auto pt-6 text-[2.1rem] sm:pt-8 leading-none tracking-[-0.03em] tabular-nums">
               {hidden ? (
                 "••••••"
+              ) : !ready ? (
+                <span className="text-soil/25">—</span>
               ) : (
                 <AnimatedNumber
-                  value={local(SAMPLE_PITS[p.id].ngn)}
+                  value={local(portfolio?.pits[p.id].usd ?? 0)}
                   swapKey={cur}
                   format={(n) => formatMoney(Math.round(n), cur)}
                 />
@@ -77,7 +98,7 @@ export function PitsPage() {
             <p
               className={`mt-2 text-sm ${p.id === "spend" ? "text-soil/70" : "text-soil/55"}`}
             >
-              {SAMPLE_PITS[p.id].note}
+              {pitNote(p.id, portfolio)}
             </p>
             {p.id === "stocks" && marketOpen !== null && (
               <div className="mt-3">
@@ -96,22 +117,44 @@ export function PitsPage() {
         ))}
       </Stagger>
 
-      <SplitEditor money={money} />
+      {profile && <SplitEditor profile={profile} cur={cur} />}
     </>
   );
 }
 
 /** SP-1: set the four percentages; they must total 100. */
-function SplitEditor({ money }: { money: (ngn: number) => string }) {
-  const [saved, setSaved] = useState<SplitRule>(DEFAULT_SPLIT);
-  const [draft, setDraft] = useState<SplitRule>(DEFAULT_SPLIT);
+function SplitEditor({ profile, cur }: { profile: Profile; cur: string }) {
+  const api = useApi();
+  const { setProfile } = useProfile();
+  const saved = profile.split;
+  const [draft, setDraft] = useState<SplitRule>(profile.split);
   const [justSaved, setJustSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const example = EXAMPLE[cur] ?? 100_000;
+  const money = (n: number) => formatMoney(Math.round(n), cur);
 
   const total = Object.values(draft).reduce((a, b) => a + b, 0);
-  const error = validateSplit(draft);
+  const error =
+    validateSplit(draft) ?? (draft.spend < 10 ? "Keep at least 10% in Spend so there's always cash to live on." : saveError);
+
+  async function save() {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const { profile: next } = await api<{ profile: Profile }>("/api/profile", { method: "PATCH", body: { split: draft } });
+      setProfile(next);
+      setJustSaved(true);
+    } catch (e) {
+      setSaveError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const changed = PITS.some((p) => draft[p.id] !== saved[p.id]);
   const set = (id: PitId, v: number) => {
     setJustSaved(false);
+    setSaveError(null);
     setDraft((d) => ({ ...d, [id]: Math.max(0, Math.min(100, v)) }));
   };
 
@@ -215,21 +258,18 @@ function SplitEditor({ money }: { money: (ngn: number) => string }) {
           </div>
           <motion.button
             {...press}
-            disabled={!!error || !changed}
-            onClick={() => {
-              setSaved(draft);
-              setJustSaved(true);
-            }}
+            disabled={!!error || !changed || saving}
+            onClick={save}
             className="h-12 rounded-full bg-lime px-7 font-medium disabled:cursor-not-allowed disabled:bg-page disabled:text-soil/40"
           >
-            Save split
+            {saving ? "Saving…" : "Save split"}
           </motion.button>
         </div>
       </RiseItem>
 
       <RiseItem className={`${card} flex flex-col`}>
         <h2 className="text-[1.375rem] tracking-[-0.01em]">
-          On a {money(EXAMPLE_PAYMENT)} payment
+          On a {money(example)} payment
         </h2>
         <p className="mt-1 text-sm text-soil/55">
           What lands in each pit with this split.
@@ -245,7 +285,7 @@ function SplitEditor({ money }: { money: (ngn: number) => string }) {
                 {p.name}
               </span>
               <span className="tabular-nums">
-                {money((EXAMPLE_PAYMENT * draft[p.id]) / 100)}
+                {money((example * draft[p.id]) / 100)}
               </span>
             </div>
           ))}
