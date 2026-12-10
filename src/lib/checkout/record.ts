@@ -1,6 +1,9 @@
 import "server-only";
-import { formatPayerMoney } from "@/lib/currencies";
+import { after } from "next/server";
+import { buyWaitingFor } from "@/lib/buying";
+import { formatMoney, formatPayerMoney } from "@/lib/currencies";
 import { supabase, UNIQUE_VIOLATION } from "@/lib/db/server";
+import { sowPayment } from "@/lib/pits";
 import { DEFAULT_SPLIT, type SplitRule } from "@/lib/split";
 
 export type CheckoutRow = {
@@ -32,8 +35,8 @@ export async function loadCheckout(id: string): Promise<CheckoutRow | null> {
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 /**
- * Records a verified payment exactly once: claims the checkout, adds the receiver's activity row
- * and marks the invoice paid. Returns "taken" if the transaction already paid another checkout.
+ * Records a verified payment exactly once: claims the checkout, sows it into the receiver's pits (SP-2),
+ * adds the activity row and marks the invoice paid. Returns "taken" if the transaction already paid another checkout.
  */
 export async function recordPayment(
   co: CheckoutRow,
@@ -63,16 +66,24 @@ export async function recordPayment(
   const split = ((receiver as { split?: SplitRule } | null)?.split ?? DEFAULT_SPLIT) as SplitRule;
   const note = (invoice.data as { note?: string } | null)?.note;
 
+  // "₦30,000 ready to spend": the Spend share of what the receiver priced, in their currency
+  const spendLocal = (Number(co.amount) * split.spend) / 100;
+  const paid = `Paid ${formatPayerMoney(Number(co.payer_amount), co.payer_currency)} in ${co.pay_symbol}`;
+
   const writes = await Promise.all([
+    sowPayment({ privyUserId: co.privy_user_id, signature, received, split }).then(
+      () => ({ error: null }),
+      (error) => ({ error }),
+    ),
     db.from("activity").insert({
       privy_user_id: co.privy_user_id,
       kind: "in",
       amount_usdc: String(received),
       title: note ?? (payer ? `Payment from ${short(payer)}` : "Payment"),
-      detail: `Paid ${formatPayerMoney(Number(co.payer_amount), co.payer_currency)} in ${co.pay_symbol}`,
+      detail: split.spend > 0 ? `${paid} · ${formatMoney(Math.round(spendLocal), co.currency)} ready to spend` : paid,
       token_symbol: co.pay_symbol,
       split,
-      // Stock and gold buying (SP-2, SP-3) isn't running yet: those shares wait in USDC
+      // Stock and gold slices wait in USDC until they're bought at a fair price (SP-3)
       stocks_waiting: split.stocks + split.gold > 0,
       signature,
     }),
@@ -80,11 +91,13 @@ export async function recordPayment(
       ? db.from("invoices").update({ paid_at: new Date().toISOString() }).eq("id", co.invoice_id).is("paid_at", null)
       : Promise.resolve({ error: null }),
   ]);
-  const failed = writes.find((w) => w.error && w.error.code !== UNIQUE_VIOLATION)?.error;
+  const failed = writes.find((w) => w.error && (w.error as { code?: string }).code !== UNIQUE_VIOLATION)?.error;
   if (failed) {
-    // Release the claim so a retry records it (the activity row is idempotent on the signature)
+    // Release the claim so a retry records it (activity and pit rows are idempotent on the signature)
     await db.from("checkouts").update({ status: "open", signature: null, paid_at: null }).eq("id", co.id);
     throw failed;
   }
+  // SP-3: buy the new stock and gold slices once the response has gone back to the payer
+  after(() => buyWaitingFor(co.privy_user_id));
   return "recorded";
 }

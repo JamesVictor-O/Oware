@@ -39,30 +39,30 @@ export class JupiterError extends Error {
 /** Bytes left for Oware's own instructions (ATA create, exact transfer, memo, compute limit). */
 const OWARE_BYTES = 320;
 
-/**
- * Swap an exact input amount into USDC in the taker's own USDC account.
- * /build is ExactIn only, so callers size the input with a buffer and then transfer the
- * exact USDC amount onward in the same transaction.
- */
-export async function buildSwapToUsdc({
+/** Swap an exact input amount of one token into another, in the taker's own accounts (ExactIn). */
+export async function buildSwap({
   inputMint,
+  outputMint,
   amount,
   taker,
   slippageBps = 100,
+  maxBytes = 1232,
 }: {
   inputMint: string;
+  outputMint: string;
   amount: bigint;
   taker: string;
   slippageBps?: number;
+  maxBytes?: number;
 }): Promise<JupBuild> {
   const url = new URL(`${JUPITER_API}/build`);
   url.search = new URLSearchParams({
     inputMint,
-    outputMint: USDC_MINT,
+    outputMint,
     amount: amount.toString(),
     taker,
     slippageBps: String(slippageBps),
-    maxBytes: String(1232 - OWARE_BYTES),
+    maxBytes: String(maxBytes),
   }).toString();
 
   const key = process.env.JUPITER_API_KEY;
@@ -75,4 +75,13 @@ export async function buildSwapToUsdc({
     throw new JupiterError(res.status, `Jupiter ${res.status} on /build: ${body.slice(0, 200)}`);
   }
   return res.json() as Promise<JupBuild>;
+}
+
+/**
+ * Swap an exact input amount into USDC in the taker's own USDC account.
+ * /build is ExactIn only, so callers size the input with a buffer and then transfer the
+ * exact USDC amount onward in the same transaction.
+ */
+export function buildSwapToUsdc(args: { inputMint: string; amount: bigint; taker: string; slippageBps?: number }) {
+  return buildSwap({ ...args, outputMint: USDC_MINT, maxBytes: 1232 - OWARE_BYTES });
 }

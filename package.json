@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:signer": "node scripts/test-signer.ts"
+    "test:signer": "node scripts/test-signer.ts",
+    "verify:coingecko": "tsx --conditions=react-server --env-file=.env.local scripts/verify-coingecko.ts"
   },
   "dependencies": {
     "@privy-io/node": "^0.43.0",
@@ -37,6 +38,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

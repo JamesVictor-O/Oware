@@ -1,5 +1,6 @@
 import "server-only";
 import { onchainTokenInfo, onchainTokenPrices } from "@/lib/coingecko/endpoints";
+import { pitLedger, reconcile } from "@/lib/pits";
 import type { Profile } from "@/lib/profile";
 import { tokenBalances, toNumber } from "@/lib/solana/balances";
 import { PIT_ASSETS, USDC_MINT } from "@/lib/solana/constants";
@@ -19,8 +20,9 @@ export type Portfolio = {
   pits: {
     spend: { usd: number; usdc: string };
     dollars: { usd: number; usdc: string };
-    stocks: { usd: number; asset: HeldAsset | null };
-    gold: { usd: number; asset: HeldAsset | null };
+    /** `waitingUsdc`: the pit's share of payments still held as USDC, waiting to be bought (SP-3) */
+    stocks: { usd: number; asset: HeldAsset | null; waitingUsdc: string };
+    gold: { usd: number; asset: HeldAsset | null; waitingUsdc: string };
   };
   totalUsd: number;
   /** How stocks and gold moved in the last 24h, weighted by what's held (percent) */
@@ -40,13 +42,14 @@ async function symbolOf(mint: string) {
 /**
  * PRD DB-1: what each pit is worth right now.
  * Balances come from the receiver's wallet on Solana, prices from CoinGecko.
- * Spend and Dollars are both held as USDC; until the vault program keeps them apart,
- * the USDC balance is divided between them in the ratio of the receiver's split.
+ * Every pit starts as USDC in the same wallet, so the pit ledger (SP-2) says which pit each
+ * dollar belongs to; it's lined up with the wallet's real USDC balance by `reconcile`.
  */
 export async function portfolioFor(profile: Profile): Promise<Portfolio> {
   const mints = [PIT_ASSETS.stocks, PIT_ASSETS.gold].filter((m): m is string => !!m);
-  const [balances, fx, prices] = await Promise.all([
+  const [balances, ledger, fx, prices] = await Promise.all([
     tokenBalances(profile.wallet_address),
+    pitLedger(profile.privy_user_id),
     usdRates(),
     mints.length ? onchainTokenPrices([USDC_MINT, ...mints]).then((r) => r.data.attributes) : null,
   ]);
@@ -56,12 +59,10 @@ export async function portfolioFor(profile: Profile): Promise<Portfolio> {
     return v ? Number(v) : null;
   };
 
-  // USDC: split between Spend and Dollars by the receiver's ratio, in exact base units
-  const usdc = balances.get(USDC_MINT)?.units ?? BigInt(0);
-  const { spend, dollars } = profile.split;
-  const spendUnits = spend + dollars > 0 ? (usdc * BigInt(spend)) / BigInt(spend + dollars) : usdc;
-  const dollarsUnits = usdc - spendUnits;
+  // USDC: each pit's share comes from the ledger, in exact base units
+  const usdc = reconcile(ledger, balances.get(USDC_MINT)?.units ?? BigInt(0));
   const usdcPrice = price(USDC_MINT) ?? 1;
+  const usdcUsd = (units: bigint) => toNumber(units, 6) * usdcPrice;
 
   async function held(mint: string | null): Promise<HeldAsset | null> {
     if (!mint) return null;
@@ -79,22 +80,21 @@ export async function portfolioFor(profile: Profile): Promise<Portfolio> {
   const value = (a: HeldAsset | null) => (a?.priceUsd ? a.amount * a.priceUsd : 0);
 
   const pits = {
-    spend: { usd: toNumber(spendUnits, 6) * usdcPrice, usdc: spendUnits.toString() },
-    dollars: { usd: toNumber(dollarsUnits, 6) * usdcPrice, usdc: dollarsUnits.toString() },
-    stocks: { usd: value(stocks), asset: stocks },
-    gold: { usd: value(gold), asset: gold },
+    spend: { usd: usdcUsd(usdc.spend), usdc: usdc.spend.toString() },
+    dollars: { usd: usdcUsd(usdc.dollars), usdc: usdc.dollars.toString() },
+    stocks: { usd: value(stocks) + usdcUsd(usdc.stocks), asset: stocks, waitingUsdc: usdc.stocks.toString() },
+    gold: { usd: value(gold) + usdcUsd(usdc.gold), asset: gold, waitingUsdc: usdc.gold.toString() },
   };
 
-  const invested = pits.stocks.usd + pits.gold.usd;
+  // Only bought tokens move with the market; waiting USDC doesn't
+  const bought = value(stocks) + value(gold);
   const growing24h =
-    invested > 0
-      ? ((stocks?.change24h ?? 0) * pits.stocks.usd + (gold?.change24h ?? 0) * pits.gold.usd) / invested
-      : null;
+    bought > 0 ? ((stocks?.change24h ?? 0) * value(stocks) + (gold?.change24h ?? 0) * value(gold)) / bought : null;
 
   return {
     wallet: profile.wallet_address,
     pits,
-    totalUsd: pits.spend.usd + pits.dollars.usd + invested,
+    totalUsd: pits.spend.usd + pits.dollars.usd + pits.stocks.usd + pits.gold.usd,
     growing24h,
     fx,
     at: Date.now(),

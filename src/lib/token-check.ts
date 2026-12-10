@@ -16,6 +16,16 @@ export type TokenVerdict =
   | { ok: true; symbol: string; logo: string | null; liquidityUsd: number }
   | { ok: false; symbol: string; logo: string | null; reason: string };
 
+/**
+ * GeckoTerminal reports authorities as "yes" / "no" (verified live: BONK and JUP "no", USDC "yes").
+ * An address string also means an authority exists. Anything else (null, "no", "") means it can't.
+ */
+export function canFreeze(value: string | null | undefined) {
+  if (!value) return false;
+  const v = value.trim().toLowerCase();
+  return v !== "no" && v !== "none" && v !== "false";
+}
+
 export async function checkToken(mint: string): Promise<TokenVerdict> {
   if (mint === USDC_MINT) return { ok: true, symbol: "USDC", logo: null, liquidityUsd: Infinity };
 
@@ -29,7 +39,7 @@ export async function checkToken(mint: string): Promise<TokenVerdict> {
     return { ok: false, symbol, logo, reason: `There isn't enough trading for ${symbol} to swap it at a fair price.` };
   }
 
-  if (a.freeze_authority) {
+  if (canFreeze(a.freeze_authority)) {
     return { ok: false, symbol, logo, reason: `${symbol} can be frozen by its creator, so we can't accept it safely.` };
   }
 

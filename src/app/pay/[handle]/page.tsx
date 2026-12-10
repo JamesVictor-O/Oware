@@ -43,6 +43,6 @@ async function CheckoutForHandle({ params, searchParams }: Pick<PageProps<"/pay/
   return privyConfigured ? (
     <CheckoutWithWallet receiver={receiver} invoiceId={invoiceId} />
   ) : (
-    <Checkout receiver={receiver} invoiceId={invoiceId} payer={{ address: null, connect: null, sign: null }} />
+    <Checkout receiver={receiver} invoiceId={invoiceId} payer={{ address: null, name: null, connect: null, sign: null, disconnect: null }} />
   );
 }

@@ -39,6 +39,39 @@ CoinGecko data makes the key decision on both sides of every payment. All calls 
 | Local-currency dashboard | What every pit is worth in ₦, ₵ or KSh | `/simple/price`, `/exchange_rates` |
 | Fair cash-out | Is the off-ramp's rate close to the market rate? | `/simple/price` |
 
+### Token safety rules (CO-3)
+
+A payer's token is refused, with a one-sentence reason, if any of these hold ([`src/lib/token-check.ts`](src/lib/token-check.ts)):
+
+| Rule | Source | Example refusal |
+| --- | --- | --- |
+| Less than $50,000 of liquidity across its top pools | `/onchain/…/tokens/{mint}/pools` | "There isn't enough trading for POTY to swap it at a fair price." |
+| Its creator can freeze it (`freeze_authority: "yes"`) | `/onchain/…/tokens/{mint}/info` | "X can be frozen by its creator, so we can't accept it safely." |
+| The top 10 wallets hold more than 60% of supply | `/onchain/…/tokens/{mint}/info` | "10 wallets hold 71% of X, so its price could drop suddenly." |
+| CoinGecko has no market data for it | any of the above | "We can't find market data for this token, so we can't accept it." |
+
+USDC and SOL are trusted directly. The thresholds are starting values in `RULES`.
+
+### Verification with live data
+
+`npm run verify:coingecko` runs every endpoint above through the app's own server code and checks the answers against independent sources: two endpoints must agree on a price, stablecoins must sit near $1, charts must be fresh, and the app's routes must match direct calls. It also confirms the API key never reaches browser code, then writes an evidence report with raw response samples to [`docs/evidence/coingecko-verification.md`](docs/evidence/coingecko-verification.md).
+
+Latest run (10 Dec 2026, Analyst plan): **19 passed, 0 failed**.
+
+| Area | Evidence |
+| --- | --- |
+| Fiat prices | 1 USDC = ₦1,367.25 · ₵11.94 · KSh 130.05 · £0.7741; `/exchange_rates` and `/simple/price` agree to 0.00% |
+| History | 721 hourly NGN points over 30 days, newest under an hour old; naira −1.57% against the dollar this month |
+| Onchain prices | SOL, BONK and JUP onchain prices within 0.6% of CoinGecko's aggregated prices; mints read from `/coins/{id}` |
+| Token safety | BONK accepted; four brand-new tokens from `new_pools` refused, each with a reason |
+| Stocks and gold | 1,913 RWAs listed; the configured stock and gold mints are confirmed among CoinGecko's Solana tokens; PAXG within 0.1% of gold |
+| Checkout quote | ₦50,000 → exactly 36.569757 USDC → £28.31, matching an independent calculation |
+| Key safety | 234 browser files scanned: no key and no key header |
+
+The script caught one real bug: `/info` reports authorities as `"yes"`/`"no"`, and the first version of the rule treated `"no"` as freezable, refusing tokens like BONK. It's fixed, and the script now checks it against live data.
+
+To rerun it, keep `npm run dev` running (for the app routes) and run `VERIFY_HANDLE=<an onboarded handle> npm run verify:coingecko`. It exits with an error if any check fails.
+
 CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, following the [attribution guide](https://brand.coingecko.com/resources/attribution-guide).
 
 ## How Solana is used
@@ -47,8 +80,14 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 - **Two ways to pay** on every link:
   - **Connect a wallet** (Phantom, Solflare, Backpack via Privy). The payer picks any token they hold and signs **one transaction**: a **Jupiter** swap into USDC, then an exact transfer of the amount owed to the receiver, with a memo `oware:<checkout id>`. Jupiter's `/build` is exact-input only, so the swap carries a small buffer; the transfer is exact, and if the swap comes up short the whole transaction reverts. The receiver can never be underpaid, and any change stays with the payer.
   - **Pay without connecting.** A **Solana Pay** QR code (recipient, exact USDC amount, a unique reference key and memo) for phone wallets, or the address and amount to copy into any wallet or exchange. Exchange withdrawals can't carry a reference, so each request gets a unique amount (an extra 0.0001 to 0.0099 USDC) and the server matches the transfer by that amount.
+- **The payer chooses the wallet.** Only a wallet picked through the page's Connect button is used. Wallets the browser reconnects silently, or a signed-in receiver's own Oware wallet, are ignored. The header names the wallet (for example "Phantom · 5AbK…dWGW") with a Switch button. If the wallet is empty or can't cover the payment, the page offers the QR/address route or another wallet instead of a dead end.
+- **Every payment is sown into the pits (SP-2).** When a payment is verified, it's split by the receiver's rules at that moment and written to a pit ledger in USDC base units, idempotent on the transaction signature. All four pits start as USDC in the same wallet, so the ledger says which pit each dollar belongs to. USDC sent to the wallet outside Oware counts as Spend; USDC that leaves outside Oware comes out of Spend first, then Dollars. The receiver's activity shows the result in their currency, for example "Paid £28.31 in BONK · ₦30,000 ready to spend".
 - **On-chain verification:** a payment is recorded only after the server reads the confirmed transaction and checks that the receiver's USDC went up by the full amount. Each transaction can pay one checkout, once.
-- **Tokenized US stocks and gold on Solana** fill the investment pits, chosen from CoinGecko's RWA data. Automatic buying at fair prices is on the roadmap; until then those shares are held in USDC and marked "Waiting for a fair price".
+- **Tokenized US stocks and gold on Solana** fill the investment pits (SPYx and XAUt0, chosen from CoinGecko's RWA data). Each new slice waits in USDC, then Oware buys it with a Jupiter swap (SP-3):
+  - **Gold** is bought at the market price.
+  - **US stocks** are bought only during the regular US session, and only when the token's CoinGecko price is within 1% of the real share price (from **Finnhub**, with **Pyth** Pro as a second source; Finnhub's market status also covers US holidays). Otherwise the slice keeps waiting with a one-sentence reason, for example "Waiting for a fair price. The US market is closed."
+  - Buys are signed on the server by Oware's Privy signer, which the receiver allows during onboarding ("Allow fair-price buying"). Its policy only permits Jupiter and token-account instructions, and Privy pays the fees (at most 20 a day per receiver).
+  - A buy runs when a payment lands, when the receiver opens the dashboard, from a **Buy now** button on the Pits page, and from a daily cron after the US open. Each buy first reserves the waiting USDC in Postgres under a lock, so the same slice can't be bought twice; a failed swap releases it.
 - Transactions are built with **@solana/kit** and the `@solana-program/*` clients.
 
 ## API routes
@@ -100,7 +139,10 @@ Environment (see [`.env.example`](.env.example) for every variable):
 | `NEXT_PUBLIC_SOLANA_RPC_URL` | Mainnet RPC. Use a dedicated one (Helius, Triton) for real traffic |
 | `JUPITER_API_KEY` | Optional. Without it Jupiter allows 0.5 requests a second |
 | `NEXT_PUBLIC_STOCKS_MINT`, `NEXT_PUBLIC_GOLD_MINT` | Tokenized assets for the pits. Pick them from `GET /api/assets`; never type a mint by hand |
-| `CRON_SECRET` | Protects the daily currency snapshot job |
+| `FINNHUB_API_KEY`, `STOCKS_REFERENCE_SYMBOL` | Real share price for the fair-price rule (free key from finnhub.io; `SPY` for SPYx). Without a working source, stock slices keep waiting |
+| `PYTH_API_KEY`, `PYTH_STOCKS_FEED_ID` | Optional second source (Pyth Pro; US stock feeds need a paid grant, SPY is feed 1398) |
+| `STOCKS_MAX_PREMIUM_PCT` | Most the stocks token may cost above the real share before Oware waits (default 1) |
+| `CRON_SECRET` | Protects the daily currency snapshot job and the daily retry of waiting buys |
 
 Database: run the files in [`supabase/migrations`](supabase/migrations) **in order** in the Supabase SQL editor:
 
@@ -108,6 +150,18 @@ Database: run the files in [`supabase/migrations`](supabase/migrations) **in ord
 2. `20261210000000_dashboard.sql`: activity, currency snapshots, invoices
 3. `20261211000000_checkouts.sql`: checkouts
 4. `20261212000000_direct_pay.sql`: pay without connecting
+5. `20261213000000_pit_ledger.sql`: the pit ledger (and a backfill of payments already recorded)
+6. `20261214000000_pit_buys.sql`: safe reservations for stock and gold buys
+
+Scripts:
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm run build`, `npm run start` | Production build and server |
+| `npm run lint` | ESLint |
+| `npm run verify:coingecko` | Live CoinGecko verification and evidence report (see above) |
+| `npm run test:signer` | Checks Oware's Privy signer policy for automatic investing |
 
 Pages:
 
@@ -144,16 +198,18 @@ src/
     split.ts           split rules and the fair-price rule
     token-check.ts     token acceptance rules
     sample-data.ts     sample data for the landing page
+scripts/               verify-coingecko.ts, test-signer.ts
 supabase/migrations/   database schema
 docs/                  PRD, brand notes, screenshots
+  evidence/            live verification reports
 ```
 
 ## Status
 
 Built from 1 Dec 2026 for the hackathon.
 
-- **Done:** landing page, sign-in and onboarding with an embedded wallet, the receiver dashboard on live CoinGecko prices, wallet balances and Supabase, invoice links, and checkout with both payment modes.
-- **Next:** recording "pay without connecting" payments even after the payer closes the page (a chain webhook), automatic stock and gold buying at fair prices, value-over-time charts, notifications and real cash-out.
+- **Done:** landing page, sign-in and onboarding with an embedded wallet, the receiver dashboard on live CoinGecko prices, wallet balances and Supabase, invoice links, checkout with both payment modes, automatic splitting of every payment into the four pits, fair-price buying of stocks and gold, and a live CoinGecko verification suite.
+- **Next:** recording "pay without connecting" payments even after the payer closes the page (a chain webhook), value-over-time charts, notifications and real cash-out.
 
 ## Disclaimer
 

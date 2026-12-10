@@ -21,10 +21,14 @@ import { DirectPay, type DirectPaid } from "./direct-pay";
 export type Payer = {
   /** Connected Solana wallet, or null until the payer connects one */
   address: string | null;
+  /** The wallet app's name, e.g. Phantom, so the payer knows which one is connected */
+  name: string | null;
   /** Opens the wallet picker; null when wallet connect isn't configured */
   connect: (() => void) | null;
   /** Signs and sends a base64 transaction, resolving to its base58 signature */
   sign: ((transaction: string) => Promise<string>) | null;
+  /** Disconnects the wallet so the payer can pick another one */
+  disconnect: (() => Promise<void>) | null;
 };
 
 type Stage = "choose" | "paying" | "confirming" | "done";
@@ -221,6 +225,19 @@ export function Checkout({
 
   const needsAmount = !invoiceId;
   const ready = !!quote && !!token?.ok && token.enough && !feeProblem && !!payer.sign;
+  // Connected, but this wallet can't pay: offer the QR/address route and another wallet instead of a dead end
+  const stuck =
+    !!payer.address && !!quote?.wallet && !loading && !busy && (!!feeProblem || !tokens.some((t) => t.ok && t.enough));
+  const stuckMessage = !tokens.length
+    ? "This wallet is empty, so it can't pay this. Pay from another wallet or an exchange instead."
+    : (feeProblem ?? "None of the tokens in this wallet cover this payment. Pick another wallet or pay by address.");
+
+  async function switchWallet() {
+    setMint(null);
+    setProblem(null);
+    await payer.disconnect?.().catch(() => {});
+    payer.connect?.();
+  }
 
   return (
     <main className="grid min-h-screen place-items-center bg-page px-4 py-10">
@@ -238,10 +255,23 @@ export function Checkout({
               oware <span className="font-medium text-muted">pay</span>
             </span>
           </span>
-          <span className="flex items-center gap-1.5 text-xs text-muted">
-            <Icon name="shield" size={14} />
-            {payer.address ? short(payer.address) : "Secured on Solana"}
-          </span>
+          {payer.address && payer.disconnect && stage !== "done" && !busy ? (
+            <button
+              onClick={switchWallet}
+              className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs text-muted"
+              aria-label="Use another wallet"
+            >
+              <Icon name="shield" size={14} />
+              {payer.name ? `${payer.name} · ` : ""}
+              {short(payer.address)}
+              <span className="font-semibold text-soil">Switch</span>
+            </button>
+          ) : (
+            <span className="flex items-center gap-1.5 text-xs text-muted">
+              <Icon name="shield" size={14} />
+              {payer.address ? short(payer.address) : "Secured on Solana"}
+            </span>
+          )}
         </header>
 
         <section className="rounded-[1.75rem] bg-soil p-5 text-clay">
@@ -330,7 +360,7 @@ export function Checkout({
             </motion.div>
           ) : stage !== "done" ? (
             <motion.div key="choose" exit={{ opacity: 0, y: -10 }} className="flex flex-col gap-3.5">
-              {payer.address && quote && (
+              {payer.address && quote && !(stuck && !tokens.length) && (
                 <TokenList
                   tokens={tokens}
                   loading={loading && !quote.wallet}
@@ -341,9 +371,13 @@ export function Checkout({
               )}
 
               <AnimatePresence mode="wait" initial={false}>
-                {problem || feeProblem ? (
+                {problem ? (
                   <Note key="problem" tone="loss">
-                    {problem ?? feeProblem}
+                    {problem}
+                  </Note>
+                ) : stuck ? (
+                  <Note key="stuck" tone="info">
+                    {stuckMessage}
                   </Note>
                 ) : token && !token.ok ? (
                   <Note key={`blocked-${token.mint}`} tone="loss">
@@ -369,19 +403,21 @@ export function Checkout({
 
               <motion.button
                 {...press}
-                disabled={busy || (payer.address ? !ready : !payer.connect)}
-                onClick={pay}
+                disabled={busy || (stuck ? false : payer.address ? !ready : !payer.connect)}
+                onClick={stuck ? () => setDirect(true) : pay}
                 className="relative h-14 overflow-hidden rounded-full bg-soil font-semibold text-clay disabled:bg-muted-light disabled:text-clay/80"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
-                    key={`${stage}-${!!payer.address}`}
+                    key={`${stage}-${!!payer.address}-${stuck}`}
                     initial={{ y: 18, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: -18, opacity: 0 }}
                     className="block"
                   >
-                    {!payer.address
+                    {stuck
+                      ? "Pay by QR code or address"
+                      : !payer.address
                       ? payer.connect
                         ? "Connect a wallet to pay"
                         : "Wallet connect isn't set up yet"
@@ -397,13 +433,23 @@ export function Checkout({
                   </motion.span>
                 </AnimatePresence>
               </motion.button>
-              {!payer.address && quote && (
+              {stuck && payer.disconnect ? (
                 <button
-                  onClick={() => setDirect(true)}
+                  onClick={switchWallet}
                   className="-mt-1 mx-auto text-sm font-semibold text-muted underline underline-offset-4"
                 >
-                  Rather not connect? Pay by QR code or address
+                  Use another wallet
                 </button>
+              ) : (
+                quote &&
+                !busy && (
+                  <button
+                    onClick={() => setDirect(true)}
+                    className="-mt-1 mx-auto text-sm font-semibold text-muted underline underline-offset-4"
+                  >
+                    {payer.address ? "Pay by QR code or address instead" : "Rather not connect? Pay by QR code or address"}
+                  </button>
+                )
               )}
               {token && token.mint !== USDC_MINT && ready && (
                 <p className="-mt-1 px-1 text-center text-xs text-muted">
@@ -422,14 +468,16 @@ export function Checkout({
   );
 }
 
-function Note({ tone, children }: { tone: "loss"; children: React.ReactNode }) {
+function Note({ tone, children }: { tone: "loss" | "info"; children: React.ReactNode }) {
   return (
     <motion.p
       role="alert"
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
-      className={tone === "loss" ? "rounded-2xl bg-loss/10 px-4 py-3 text-sm text-loss" : ""}
+      className={
+        tone === "loss" ? "rounded-2xl bg-loss/10 px-4 py-3 text-sm text-loss" : "rounded-2xl bg-white px-4 py-3 text-sm text-soil"
+      }
     >
       {children}
     </motion.p>

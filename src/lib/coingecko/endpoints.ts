@@ -55,7 +55,9 @@ export type OnchainTokenInfo = {
       symbol: string;
       image_url: string | null;
       gt_score: number | null;
+      /** "yes" or "no" */
       mint_authority?: string | null;
+      /** "yes" or "no" */
       freeze_authority?: string | null;
       holders?: { count: number | null; distribution_percentage?: Record<string, string | null> } | null;
     };

@@ -13,6 +13,7 @@ import {
   type SplitRule,
 } from "@/lib/split";
 import { useApi } from "@/lib/privy/client";
+import type { BuyOutcome, BuyPit } from "@/lib/buying";
 import type { Profile } from "@/lib/profile";
 import { useProfile } from "../app-gate";
 import type { Portfolio } from "../data";
@@ -33,20 +34,25 @@ const noop = () => () => {};
 
 const num = (n: number, max = 2) => n.toLocaleString("en-US", { maximumFractionDigits: max });
 
-/** One honest line under each pit, from the live portfolio. */
-function pitNote(id: PitId, p: Portfolio | null): string {
+/** One honest line under each pit, from the live portfolio. `money` formats US dollars in the chosen currency. */
+function pitNote(id: PitId, p: Portfolio | null, money: (usd: number) => string): string {
   if (!p) return "Loading…";
   if (id === "spend") return "Ready to cash out";
   if (id === "dollars") return `Held as ${num(Number(p.pits.dollars.usdc) / 1e6)} USDC`;
-  const asset = p.pits[id].asset;
-  if (!asset) return "Not set up yet";
+  const pit = p.pits[id];
+  const waitingUsd = Number(pit.waitingUsdc) / 1e6;
+  const waiting = waitingUsd > 0 ? `${money(waitingUsd)} waiting to be bought` : "";
+  const asset = pit.asset;
+  if (!asset) return waiting || "Not set up yet";
+  if (asset.amount <= 0) return waiting || `No ${asset.symbol} yet`;
   const move =
     asset.change24h == null ? "" : ` · ${asset.change24h >= 0 ? "up" : "down"} ${Math.abs(asset.change24h).toFixed(1)}% today`;
-  return asset.amount > 0 ? `${num(asset.amount, 4)} ${asset.symbol}${move}` : `No ${asset.symbol} yet${move}`;
+  const held = `${num(asset.amount, 4)} ${asset.symbol}${move}`;
+  return waiting ? `${held} · ${waiting}` : held;
 }
 
 export function PitsPage() {
-  const { cur, hidden, ready, local, profile, portfolio } = useDash();
+  const { cur, hidden, ready, local, money, profile, portfolio } = useDash();
   const split = profile?.split ?? DEFAULT_SPLIT;
   // Read the clock on the client only, so the server render never disagrees with it
   const marketOpen = useSyncExternalStore(
@@ -98,7 +104,7 @@ export function PitsPage() {
             <p
               className={`mt-2 text-sm ${p.id === "spend" ? "text-soil/70" : "text-soil/55"}`}
             >
-              {pitNote(p.id, portfolio)}
+              {pitNote(p.id, portfolio, money)}
             </p>
             {p.id === "stocks" && marketOpen !== null && (
               <div className="mt-3">
@@ -117,8 +123,75 @@ export function PitsPage() {
         ))}
       </Stagger>
 
+      {profile && portfolio && <BuyWaiting autoInvest={profile.auto_invest} portfolio={portfolio} />}
+
       {profile && <SplitEditor profile={profile} cur={cur} />}
     </>
+  );
+}
+
+const PIT_LABEL: Record<BuyPit, string> = { stocks: "US stocks", gold: "Gold" };
+
+/** SP-3: what's waiting to be bought, why, and a way to try now. */
+function BuyWaiting({ autoInvest, portfolio }: { autoInvest: boolean; portfolio: Portfolio }) {
+  const api = useApi();
+  const { money, refresh } = useDash();
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<BuyOutcome[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const waiting = (["stocks", "gold"] as const).filter((id) => Number(portfolio.pits[id].waitingUsdc) > 0);
+  if (!waiting.length && !results) return null;
+  const waitingUsd = waiting.reduce((s, id) => s + Number(portfolio.pits[id].waitingUsdc) / 1e6, 0);
+
+  async function buyNow() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { results } = await api<{ results: BuyOutcome[] }>("/api/pits/buy", { method: "POST" });
+      setResults(results);
+      if (results.some((r) => r.status === "bought")) refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`${card} mt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between`}>
+      <div className="space-y-1.5">
+        {waiting.length > 0 && (
+          <p className="text-[17px]">
+            {money(waitingUsd)} waiting to be bought for {waiting.map((id) => PIT_LABEL[id]).join(" and ")}
+          </p>
+        )}
+        <p className="text-sm text-soil/55">
+          {autoInvest
+            ? "Gold is bought at the market price. US stocks are bought only while the US market is open and the price is fair."
+            : "Turn on fair-price buying in Settings and Oware will buy these for you."}
+        </p>
+        {results
+          ?.filter((r) => r.status !== "nothing")
+          .map((r) => (
+            <p key={r.pit} className="flex items-center gap-2 text-sm">
+              <StatusPill tone={r.status === "bought" ? "good" : "wait"}>{PIT_LABEL[r.pit]}</StatusPill>
+              {r.status === "bought" ? `Bought ${money(Number(r.usdcUnits) / 1e6)}` : r.status === "waiting" ? r.reason : null}
+            </p>
+          ))}
+        {error && <p className="text-sm text-loss">{error}</p>}
+      </div>
+      {autoInvest && waiting.length > 0 && (
+        <motion.button
+          {...press}
+          onClick={buyNow}
+          disabled={busy}
+          className="h-12 shrink-0 rounded-full bg-lime px-7 font-medium disabled:cursor-not-allowed disabled:bg-page disabled:text-soil/40"
+        >
+          {busy ? "Buying…" : "Buy now"}
+        </motion.button>
+      )}
+    </div>
   );
 }
 
