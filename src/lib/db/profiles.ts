@@ -28,3 +28,14 @@ export async function takenHandles(handles: string[]): Promise<Set<string>> {
   if (error) throw error;
   return new Set((data ?? []).map((r) => r.handle as string));
 }
+
+/** Full receiver profile by handle. Server only: includes the split and the Privy user id. */
+export async function receiverByHandle(handle: string): Promise<Profile | null> {
+  const { data, error } = await supabase()
+    .from("profiles")
+    .select("*")
+    .eq("handle", handle.toLowerCase())
+    .maybeSingle();
+  if (error) throw error;
+  return data as Profile | null;
+}

@@ -47,3 +47,17 @@ export function payerCurrencyFromLocale(locale: string): string {
   };
   return (region && map[region]) || "usd";
 }
+
+/** Formats a payer-currency amount, which may be any CoinGecko currency: £24.10, $30.00, AED 110.00 */
+export function formatPayerMoney(amount: number, code: string) {
+  const home = getCurrency(code);
+  if (home) return formatMoney(amount, code, { decimals: amount < 1000 ? 2 : 0 });
+  try {
+    return new Intl.NumberFormat("en-GB", { style: "currency", currency: code.toUpperCase() }).format(amount);
+  } catch {
+    return `${code.toUpperCase()} ${amount.toFixed(2)}`;
+  }
+}
+
+/** Currencies a payer can pick at checkout (any CoinGecko vs_currency works; these are the common ones). */
+export const PAYER_CURRENCIES = ["usd", "gbp", "eur", "cad", "aud", "aed", "sgd", "myr", "inr", "zar", "ngn", "ghs", "kes"];

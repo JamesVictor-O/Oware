@@ -15,17 +15,20 @@ export const metadata: Metadata = {
 };
 
 // Next 16 Cache Components: dynamic params are read inside <Suspense> so the shell prerenders
-export default function PayPage({ params }: PageProps<"/pay/[handle]">) {
+export default function PayPage({ params, searchParams }: PageProps<"/pay/[handle]">) {
   return (
     <Suspense fallback={<div className="min-h-screen bg-page" />}>
-      <CheckoutForHandle params={params} />
+      <CheckoutForHandle params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function CheckoutForHandle({ params }: { params: PageProps<"/pay/[handle]">["params"] }) {
+async function CheckoutForHandle({ params, searchParams }: Pick<PageProps<"/pay/[handle]">, "params" | "searchParams">) {
   const handle = decodeURIComponent((await params).handle).toLowerCase();
   if (!HANDLE_RE.test(handle)) notFound();
+  // ?invoice=inv-… fixes the amount and note; without it the payer chooses how much to send
+  const invoice = (await searchParams).invoice;
+  const invoiceId = typeof invoice === "string" && /^inv-[0-9a-f]{8}$/.test(invoice) ? invoice : null;
 
   let receiver: PublicProfile | null;
   try {
@@ -38,8 +41,8 @@ async function CheckoutForHandle({ params }: { params: PageProps<"/pay/[handle]"
   if (!receiver) notFound();
 
   return privyConfigured ? (
-    <CheckoutWithWallet receiver={receiver} />
+    <CheckoutWithWallet receiver={receiver} invoiceId={invoiceId} />
   ) : (
-    <Checkout receiver={receiver} payer={{ address: null, connect: null }} />
+    <Checkout receiver={receiver} invoiceId={invoiceId} payer={{ address: null, connect: null, sign: null }} />
   );
 }

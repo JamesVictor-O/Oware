@@ -43,41 +43,82 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 
 ## How Solana is used
 
-- **Solana Pay** payment links and QR codes.
-- **One transaction per payment:** the payer's token is swapped through **Jupiter** (exact-output) into the exact USDC amount and delivered to the receiver's vault.
-- **USDC on Solana** is the settlement asset; the receiver's split is applied to every payment.
-- **Tokenized US stocks and gold on Solana** fill the investment pits, bought only when the token trades close to the real asset price.
-- **Wallets:** Phantom, Solflare, Backpack and others via Wallet Standard.
+- **USDC on Solana** is the settlement asset. Every payment lands in the receiver's own wallet (a Privy embedded wallet created at sign-up), and the receiver's split is recorded with it.
+- **Two ways to pay** on every link:
+  - **Connect a wallet** (Phantom, Solflare, Backpack via Privy). The payer picks any token they hold and signs **one transaction**: a **Jupiter** swap into USDC, then an exact transfer of the amount owed to the receiver, with a memo `oware:<checkout id>`. Jupiter's `/build` is exact-input only, so the swap carries a small buffer; the transfer is exact, and if the swap comes up short the whole transaction reverts. The receiver can never be underpaid, and any change stays with the payer.
+  - **Pay without connecting.** A **Solana Pay** QR code (recipient, exact USDC amount, a unique reference key and memo) for phone wallets, or the address and amount to copy into any wallet or exchange. Exchange withdrawals can't carry a reference, so each request gets a unique amount (an extra 0.0001 to 0.0099 USDC) and the server matches the transfer by that amount.
+- **On-chain verification:** a payment is recorded only after the server reads the confirmed transaction and checks that the receiver's USDC went up by the full amount. Each transaction can pay one checkout, once.
+- **Tokenized US stocks and gold on Solana** fill the investment pits, chosen from CoinGecko's RWA data. Automatic buying at fair prices is on the roadmap; until then those shares are held in USDC and marked "Waiting for a fair price".
+- Transactions are built with **@solana/kit** and the `@solana-program/*` clients.
 
 ## API routes
 
+**Checkout (public)**
+
 | Route | Purpose |
 | --- | --- |
-| `GET /api/quote?amount=50000&currency=ngn&payer=gbp&mints=…` | Invoice → USDC → payer currency, plus the amount of each token |
+| `GET /api/checkout/quote?handle=…&invoice=…\|amount=…&payer=gbp[&wallet=…]` | Receiver amount → exact USDC → payer currency. With a wallet: its tokens, the amount of each needed and an accept/refuse verdict |
+| `POST /api/checkout/build` | Unsigned transaction for the payer's wallet: Jupiter swap to USDC, exact transfer, memo |
+| `POST /api/checkout/confirm` | Verifies a wallet payment on-chain, records it, marks the invoice paid |
+| `POST /api/checkout/direct` | "Pay without connecting": address, unique USDC amount and Solana Pay link |
+| `GET /api/checkout/direct?id=…` | Looks for that payment on-chain; returns the receipt once it lands |
 | `GET /api/token-check?mint=…` | Accept or refuse a token, with a plain-English reason |
 | `GET /api/rates?vs=ngn,ghs,kes` | What 1 USDC is worth in each currency |
+| `GET /api/fx/month?cur=ngn` | How the local currency moved against the dollar this month |
+
+**Receiver (signed in with Privy)**
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/portfolio` | The four pits and their value in USD and the home currency |
+| `GET /api/activity` | Payments in and out, with today's and this month's totals |
+| `GET, POST /api/invoices` | Invoice links: amount in local currency, note, optional expiry |
+| `GET /api/profile/me`, `POST, PATCH /api/profile` | Handle, home currency and split |
+| `POST /api/profile/auto-invest` | Turn automatic investing on or off (needs Oware's signer on the wallet) |
+| `GET /api/handle?name=…` | Is a handle free? |
+| `GET /api/assets?type=etf\|commodity` | Tokenized stock and gold candidates on Solana, deepest market first |
 
 ## Setup
 
-Requirements: Node 20+ and a CoinGecko API key.
+Requirements: Node 20+, a CoinGecko API key, a Privy app and a Supabase project.
 
 ```bash
 git clone https://github.com/JamesVictor-O/Oware.git
 cd Oware
-npm install
-cp .env.example .env.local   # add your COINGECKO_API_KEY
+npm install --legacy-peer-deps
+cp .env.example .env.local   # fill in the keys below
 npm run dev                  # http://localhost:3000
 ```
+
+Environment (see [`.env.example`](.env.example) for every variable):
+
+| Variable | What it's for |
+| --- | --- |
+| `COINGECKO_API_KEY`, `COINGECKO_API_PLAN` | Prices, token checks, RWA data (server only) |
+| `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | Sign-in, embedded wallets and payer wallet connect |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database (server only; use the secret key, not the anon key) |
+| `NEXT_PUBLIC_SOLANA_RPC_URL` | Mainnet RPC. Use a dedicated one (Helius, Triton) for real traffic |
+| `JUPITER_API_KEY` | Optional. Without it Jupiter allows 0.5 requests a second |
+| `NEXT_PUBLIC_STOCKS_MINT`, `NEXT_PUBLIC_GOLD_MINT` | Tokenized assets for the pits. Pick them from `GET /api/assets`; never type a mint by hand |
+| `CRON_SECRET` | Protects the daily currency snapshot job |
+
+Database: run the files in [`supabase/migrations`](supabase/migrations) **in order** in the Supabase SQL editor:
+
+1. `20261209000000_profiles.sql`: receiver profiles
+2. `20261210000000_dashboard.sql`: activity, currency snapshots, invoices
+3. `20261211000000_checkouts.sql`: checkouts
+4. `20261212000000_direct_pay.sql`: pay without connecting
 
 Pages:
 
 - `/` landing page
+- `/start` sign-in and onboarding
 - `/app` receiver dashboard
-- `/pay/tolu` payer checkout
+- `/pay/<handle>` standing payment link; `/pay/<handle>?invoice=<id>` an invoice
 
 ## Tech stack
 
-Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · [Motion](https://motion.dev) · Solana web3.js and Wallet Adapter · Jupiter · CoinGecko API
+Next.js 16 (App Router, Cache Components) · TypeScript · Tailwind CSS 4 · [Motion](https://motion.dev) · Privy (auth, embedded and external Solana wallets) · Supabase (Postgres) · @solana/kit · Jupiter Swap API V2 · Solana Pay · CoinGecko API
 
 ## Project structure
 
@@ -87,21 +128,32 @@ src/
   components/
     brand/             logo, CoinGecko attribution
     motion/            shared animation primitives (Rise, Stagger, AnimatedNumber, press)
+    onboarding/        sign-up: handle, home currency, split
     dashboard/         receiver web app
-    pay/               payer checkout
+    pay/               payer checkout: connected wallet and pay without connecting
   lib/
+    checkout/          quotes, transaction building, on-chain verification, direct payments
     coingecko/         server-only API client and endpoints
-    solana/            constants (USDC mint, Jupiter, pit assets)
+    db/                Supabase client and queries
+    privy/             Privy client and server helpers
+    solana/            constants, RPC, wallet balances
+    jupiter.ts         Jupiter Swap API V2 client
+    portfolio.ts       the four pits, valued live
+    fx.ts              local currency rates and monthly change
     currencies.ts      supported currencies and formatting
     split.ts           split rules and the fair-price rule
     token-check.ts     token acceptance rules
-    sample-data.ts     SAMPLE data used by the UI until live wiring lands
+    sample-data.ts     sample data for the landing page
+supabase/migrations/   database schema
 docs/                  PRD, brand notes, screenshots
 ```
 
 ## Status
 
-Built from 1 Dec 2026 for the hackathon. The UI currently uses sample data (`src/lib/sample-data.ts`); the CoinGecko routes are live. See the build plan in the PRD.
+Built from 1 Dec 2026 for the hackathon.
+
+- **Done:** landing page, sign-in and onboarding with an embedded wallet, the receiver dashboard on live CoinGecko prices, wallet balances and Supabase, invoice links, and checkout with both payment modes.
+- **Next:** recording "pay without connecting" payments even after the payer closes the page (a chain webhook), automatic stock and gold buying at fair prices, value-over-time charts, notifications and real cash-out.
 
 ## Disclaimer
 

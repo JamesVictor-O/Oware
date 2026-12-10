@@ -13,23 +13,24 @@ export const RULES = {
 };
 
 export type TokenVerdict =
-  | { ok: true; symbol: string; liquidityUsd: number }
-  | { ok: false; symbol: string; reason: string };
+  | { ok: true; symbol: string; logo: string | null; liquidityUsd: number }
+  | { ok: false; symbol: string; logo: string | null; reason: string };
 
 export async function checkToken(mint: string): Promise<TokenVerdict> {
-  if (mint === USDC_MINT) return { ok: true, symbol: "USDC", liquidityUsd: Infinity };
+  if (mint === USDC_MINT) return { ok: true, symbol: "USDC", logo: null, liquidityUsd: Infinity };
 
   const [info, pools] = await Promise.all([onchainTokenInfo(mint), onchainTokenPools(mint)]);
   const a = info.data.attributes;
   const symbol = a.symbol ?? "this token";
+  const logo = a.image_url && a.image_url !== "missing.png" ? a.image_url : null;
 
   const liquidityUsd = pools.data.reduce((sum, p) => sum + Number(p.attributes.reserve_in_usd || 0), 0);
   if (liquidityUsd < RULES.minLiquidityUsd) {
-    return { ok: false, symbol, reason: `There isn't enough trading for ${symbol} to swap it at a fair price.` };
+    return { ok: false, symbol, logo, reason: `There isn't enough trading for ${symbol} to swap it at a fair price.` };
   }
 
   if (a.freeze_authority) {
-    return { ok: false, symbol, reason: `${symbol} can be frozen by its creator, so we can't accept it safely.` };
+    return { ok: false, symbol, logo, reason: `${symbol} can be frozen by its creator, so we can't accept it safely.` };
   }
 
   const top10 = Number(a.holders?.distribution_percentage?.top_10 ?? NaN);
@@ -37,9 +38,10 @@ export async function checkToken(mint: string): Promise<TokenVerdict> {
     return {
       ok: false,
       symbol,
+      logo,
       reason: `10 wallets hold ${Math.round(top10)}% of ${symbol}, so its price could drop suddenly.`,
     };
   }
 
-  return { ok: true, symbol, liquidityUsd };
+  return { ok: true, symbol, logo, liquidityUsd };
 }

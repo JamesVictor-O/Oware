@@ -15,9 +15,10 @@ export function errorResponse(e: unknown) {
     );
     return Response.json({ error: "The database isn't set up on this server yet." }, { status: 503 });
   }
-  // Table missing: a migration in supabase/migrations hasn't been run yet
+  // Table or column missing: a migration in supabase/migrations hasn't been run yet.
+  // (42809: a missing column named like a SQL function, e.g. checkouts.mode, is read as that function)
   const code = (e as { code?: string })?.code;
-  if (code === "42P01" || code === "PGRST205") {
+  if (code === "42P01" || code === "PGRST205" || code === "42703" || code === "PGRST204" || code === "42809") {
     console.error(`Supabase table missing (${(e as Error).message}). Run the latest file in supabase/migrations.`);
     return Response.json({ error: "The database needs an update. Run the latest Supabase migration." }, { status: 503 });
   }

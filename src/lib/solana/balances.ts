@@ -1,16 +1,11 @@
 import "server-only";
-import { address, createSolanaRpc } from "@solana/kit";
+import { address } from "@solana/kit";
+import { solanaRpc as solana } from "./rpc";
 
 const TOKEN_PROGRAMS = [
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", // SPL Token (USDC)
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", // Token-2022 (most tokenized stocks)
 ] as const;
-
-let rpc: ReturnType<typeof createSolanaRpc> | null = null;
-function solana() {
-  rpc ??= createSolanaRpc(process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com");
-  return rpc;
-}
 
 export type TokenBalance = { mint: string; units: bigint; decimals: number };
 
@@ -37,6 +32,12 @@ export async function tokenBalances(owner: string): Promise<Map<string, TokenBal
     }
   }
   return out;
+}
+
+/** Native SOL in lamports. */
+export async function solBalance(owner: string): Promise<bigint> {
+  const { value } = await solana().getBalance(address(owner)).send();
+  return BigInt(value);
 }
 
 /** Base units → a display number. Display only: never use the result to move funds. */
