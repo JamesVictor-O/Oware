@@ -228,9 +228,12 @@ export function Checkout({
   // Connected, but this wallet can't pay: offer the QR/address route and another wallet instead of a dead end
   const stuck =
     !!payer.address && !!quote?.wallet && !loading && !busy && (!!feeProblem || !tokens.some((t) => t.ok && t.enough));
-  const stuckMessage = !tokens.length
-    ? "This wallet is empty, so it can't pay this. Pay from another wallet or an exchange instead."
-    : (feeProblem ?? "None of the tokens in this wallet cover this payment. Pick another wallet or pay by address.");
+  // The fee reason comes first: a wallet holding only a little SOL isn't empty, it's short on fees
+  const stuckMessage =
+    feeProblem ??
+    (!tokens.length
+      ? "This wallet is empty, so it can't pay this. Pay from another wallet or an exchange instead."
+      : "None of the tokens in this wallet cover this payment. Pick another wallet or pay by address.");
 
   async function switchWallet() {
     setMint(null);

@@ -150,7 +150,9 @@ export async function payerTokens(
   const { list, lamports } = await holdings(wallet);
   const feeProblem =
     lamports < FEE_RESERVE_LAMPORTS
-      ? "Add about 0.005 SOL to this wallet to cover network fees, then try again."
+      ? lamports > BigInt(0)
+        ? `This wallet has ${toNumber(lamports, SOL_DECIMALS).toFixed(4)} SOL, but every payment keeps about 0.005 SOL back for network fees. Add a little SOL, then try again.`
+        : "Add about 0.005 SOL to this wallet to cover network fees, then try again."
       : null;
   if (!list.length) return { tokens: [], feeProblem, held: list };
 
