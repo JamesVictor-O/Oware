@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import QRCode from "qrcode";
+import { Qr } from "@/components/qr";
 import { press } from "@/components/motion";
 import { Icon } from "@/components/dashboard/icons";
 import type { DirectResponse, DirectStatus } from "@/lib/checkout/types";
@@ -125,7 +125,7 @@ export function DirectPay({
             exit={{ opacity: 0, y: -8 }}
             className="flex flex-col items-center gap-3 rounded-3xl bg-white p-5"
           >
-            <Qr value={direct.solanaPay} />
+            <Qr value={direct.solanaPay} label="Solana Pay QR code" />
             <p className="text-center text-sm text-muted">
               Scan with Phantom, Solflare or Backpack. The amount and details are filled in: just approve it in your wallet.
             </p>
@@ -209,33 +209,6 @@ function useCountdown(until: string | null) {
   }, []);
   if (!until) return 0;
   return Math.max(0, Math.floor((new Date(until).getTime() - now) / 1000));
-}
-
-function Qr({ value }: { value: string }) {
-  const [svg, setSvg] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    QRCode.toString(value, {
-      type: "svg",
-      margin: 0,
-      errorCorrectionLevel: "M",
-      color: { dark: "#10160f", light: "#ffffff" },
-    }).then((s) => live && setSvg(s));
-    return () => {
-      live = false;
-    };
-  }, [value]);
-  return svg ? (
-    // Generated locally from our own Solana Pay link
-    <div
-      role="img"
-      aria-label="Solana Pay QR code"
-      className="size-56 [&>svg]:size-full"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  ) : (
-    <div className="size-56 animate-pulse rounded-2xl bg-page" />
-  );
 }
 
 function CopyRow({ label, value, display, mono }: { label: string; value: string; display?: string; mono?: boolean }) {

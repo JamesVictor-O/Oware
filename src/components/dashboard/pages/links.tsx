@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Qr } from "@/components/qr";
 import { RiseItem, Stagger, ease, press } from "@/components/motion";
 import { formatMoney, getCurrency } from "@/lib/currencies";
 import { useApi } from "@/lib/privy/client";
@@ -55,6 +56,7 @@ export function LinksPage() {
   const [expiry, setExpiry] = useState<Expiry>("7d");
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<Sharing | null>(null);
   const symbol = getCurrency(cur)?.symbol.trim() ?? cur.toUpperCase();
 
   async function create() {
@@ -116,6 +118,13 @@ export function LinksPage() {
               className="h-12 rounded-full border border-clay/30 px-6 font-medium"
             >
               Share
+            </motion.button>
+            <motion.button
+              {...press}
+              onClick={() => setSharing({ title: "Your standing link", url: payUrl() })}
+              className="flex h-12 items-center gap-2 rounded-full border border-clay/30 px-5 font-medium"
+            >
+              <Icon name="qr" size={17} /> QR code
             </motion.button>
             <motion.div {...press}>
               <Link
@@ -240,10 +249,26 @@ export function LinksPage() {
                     </div>
                     <div className="justify-self-end">
                       {l.status === "waiting" ? (
-                        <CopyIconButton
-                          text={payUrl(`?invoice=${l.id}`)}
-                          label={`Copy link for ${l.note}`}
-                        />
+                        <span className="flex gap-2">
+                          <button
+                            onClick={() =>
+                              setSharing({
+                                title: l.note,
+                                amount: formatMoney(l.amount, l.currency),
+                                url: payUrl(`?invoice=${l.id}`),
+                                invoiceId: l.id,
+                              })
+                            }
+                            aria-label={`QR code and Solana Pay for ${l.note}`}
+                            className="grid size-10 shrink-0 place-items-center rounded-full border border-soil/10 text-soil/70 transition-colors hover:text-soil"
+                          >
+                            <Icon name="qr" size={17} />
+                          </button>
+                          <CopyIconButton
+                            text={payUrl(`?invoice=${l.id}`)}
+                            label={`Copy link for ${l.note}`}
+                          />
+                        </span>
                       ) : (
                         <span className="block size-10" />
                       )}
@@ -255,11 +280,176 @@ export function LinksPage() {
           </ul>
         </RiseItem>
       </Stagger>
+
+      <AnimatePresence>
+        {sharing && (
+          <ShareSheet
+            key={sharing.url}
+            sharing={sharing}
+            handle={handle}
+            onClose={() => setSharing(null)}
+            onPaid={remote.refresh}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 }
 
-function CopyButtonLarge({ text }: { text: string }) {
+type Sharing = { title: string; url: string; amount?: string; invoiceId?: string };
+
+/**
+ * PL-2: share a link as a QR code, and an invoice as a Solana Pay QR. A wallet that scans the
+ * Solana Pay code asks Oware for a ready-made payment (transaction request), so the payer only approves.
+ */
+function ShareSheet({
+  sharing,
+  handle,
+  onClose,
+  onPaid,
+}: {
+  sharing: Sharing;
+  handle: string;
+  onClose: () => void;
+  onPaid: () => void;
+}) {
+  const api = useApi();
+  const [tab, setTab] = useState<"link" | "solana">(sharing.invoiceId ? "solana" : "link");
+  const [paid, setPaid] = useState(false);
+  const solanaPay = sharing.invoiceId
+    ? `solana:${encodeURIComponent(
+        `${window.location.origin}/api/solana-pay?${new URLSearchParams({ handle, invoice: sharing.invoiceId })}`,
+      )}`
+    : null;
+  const local = /localhost|127\.0\.0\.1/.test(window.location.hostname);
+
+  // While the Solana Pay code is on screen, watch for the payment
+  useEffect(() => {
+    if (!sharing.invoiceId || tab !== "solana" || paid) return;
+    const id = setInterval(async () => {
+      try {
+        const r = await api<{ paid: boolean }>(`/api/solana-pay/status?invoice=${sharing.invoiceId}`);
+        if (r.paid) {
+          setPaid(true);
+          onPaid();
+        }
+      } catch {
+        /* keep watching */
+      }
+    }, 4000);
+    return () => clearInterval(id);
+  }, [api, sharing.invoiceId, tab, paid, onPaid]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const value = tab === "solana" && solanaPay ? solanaPay : sharing.url;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-50 grid place-items-center bg-soil/50 p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Share ${sharing.title}`}
+        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.98 }}
+        transition={{ duration: 0.25, ease }}
+        onClick={(e) => e.stopPropagation()}
+        className={`${card} flex w-full max-w-md flex-col items-center gap-5 text-center`}
+      >
+        <div className="flex w-full items-start justify-between gap-4 text-left">
+          <div className="min-w-0">
+            <p className="truncate text-lg">{sharing.title}</p>
+            {sharing.amount && <p className="text-sm text-soil/55">{sharing.amount}</p>}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="grid size-10 shrink-0 place-items-center rounded-full border border-soil/10 text-soil/70 hover:text-soil"
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+
+        {solanaPay && (
+          <div className="flex w-fit rounded-full bg-page p-1" role="tablist">
+            {(["solana", "link"] as const).map((t) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className="relative h-10 rounded-full px-5 text-[15px]"
+              >
+                {tab === t && (
+                  <motion.span
+                    layoutId="share-tab"
+                    className="absolute inset-0 rounded-full bg-lime"
+                    transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                  />
+                )}
+                <span className="relative">{t === "solana" ? "Pay in a wallet" : "Open the page"}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <AnimatePresence mode="wait" initial={false}>
+          {paid ? (
+            <motion.div
+              key="paid"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="flex size-56 flex-col items-center justify-center gap-3"
+            >
+              <span className="grid size-20 place-items-center rounded-full bg-lime">
+                <Icon name="check" size={34} />
+              </span>
+              <p className="text-lg">Paid. Your pay landed.</p>
+            </motion.div>
+          ) : (
+            <motion.div key={value} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <Qr
+                value={value}
+                label={tab === "solana" ? "Solana Pay QR code" : "Payment link QR code"}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <p className="max-w-xs text-sm text-soil/55">
+          {paid
+            ? "It's in your pits now."
+            : tab === "solana"
+              ? "Your client scans this with Phantom, Solflare or another Solana wallet and approves one payment. Watching for it now…"
+              : "Your client scans this with their phone camera to open the payment page."}
+        </p>
+        {tab === "solana" && local && !paid && (
+          <p className="max-w-xs text-xs text-loss">
+            Wallets can&apos;t reach localhost. Solana Pay works once Oware is deployed.
+          </p>
+        )}
+
+        <div className="flex w-full gap-2.5">
+          <CopyButtonLarge text={value} label={tab === "solana" ? "Copy Solana Pay link" : "Copy link"} />
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+function CopyButtonLarge({ text, label = "Copy link" }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <motion.button
@@ -279,7 +469,7 @@ function CopyButtonLarge({ text }: { text: string }) {
           exit={{ y: -14, opacity: 0 }}
           className="block"
         >
-          {copied ? "Copied ✓" : "Copy link"}
+          {copied ? "Copied ✓" : label}
         </motion.span>
       </AnimatePresence>
     </motion.button>

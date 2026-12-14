@@ -140,7 +140,7 @@ Docs: [Gas setup](https://docs.privy.io/wallets/gas-and-asset-management/gas/set
 1. Dashboard → **Fee sponsorship** (https://dashboard.privy.io/apps?page=fee-sponsorship).
 2. Use **Add credits** to fund prepaid billing.
 3. Turn on **Sponsor gas fees** (App pays), then select **Solana** under **Supported chains**.
-4. Leave client-side sponsorship off. Oware sponsors only transactions its server builds: `sendSponsored` in `src/lib/privy/sponsor.ts`.
+4. Turn on **Allow transactions from the client**. Cash-out to a wallet is signed by the receiver in the browser (`signAndSendTransaction` with `options: { sponsor: true }` in `src/components/dashboard/pages/cash-out.tsx`), because Oware's server signer is not allowed to move tokens. Oware asks for sponsorship only when the receiver's wallet has too little SOL for the fee itself. The trade-off: with this on, any signed-in user's embedded wallet can request sponsored transactions, so keep prepaid credits low and watch usage. Server buys still go through `sendSponsored` in `src/lib/privy/sponsor.ts`, with the daily cap.
 
 Privy warns that sponsorship can be drained by repeatedly opening and closing token accounts. Oware guards against this in two ways:
 - `withoutCloseAccount()` strips every Token or Token-2022 `CloseAccount` (discriminator 9) before compiling, and the policy denies `CloseAccount` too.

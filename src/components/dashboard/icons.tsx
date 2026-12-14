@@ -67,6 +67,14 @@ const PATHS = {
     </>
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  qr: (
+    <>
+      <rect x="4" y="4" width="6" height="6" rx="1.5" />
+      <rect x="14" y="4" width="6" height="6" rx="1.5" />
+      <rect x="4" y="14" width="6" height="6" rx="1.5" />
+      <path d="M14 14h2.5v2.5M20 14v.01M14 20h.01M17 20h3v-3" />
+    </>
+  ),
   close: <path d="M6 6l12 12M18 6L6 18" />,
   bag: (
     <>

@@ -35,9 +35,25 @@ CoinGecko data makes the key decision on both sides of every payment. All calls 
 | Two-currency checkout | How many pounds the payer owes for ₦50,000 | `/simple/price` (`vs_currencies=ngn,gbp,…`) |
 | Any-token payment | How much SOL, BONK or another Solana token covers it | `/onchain/simple/networks/solana/token_price/{mints}` |
 | Token safety check | Is there enough liquidity? Is ownership too concentrated? Can it be frozen? | `/onchain/networks/solana/tokens/{mint}/pools`, `/onchain/networks/solana/tokens/{mint}/info` |
-| Stock and gold pits | Which tokenized asset to buy, and whether its price is fair | `/rwas/list`, `/rwas/markets`, `/rwas/{id}` |
+| Stock and gold pits | Which tokenized asset to buy, and what it costs on Solana right now (compared with the real share price for the fair-price rule) | `/rwas/list`, `/rwas/markets`, `/rwas/{id}`, `/onchain/simple/networks/solana/token_price/{mints}` |
 | Local-currency dashboard | What every pit is worth in ₦, ₵ or KSh | `/simple/price`, `/exchange_rates` |
-| Fair cash-out | Is the off-ramp's rate close to the market rate? | `/simple/price` |
+| Fair cash-out | The market rate for ₦/₵/KSh, and whether the off-ramp's rate is close to it | `/simple/price` |
+| Currency history | How the naira moved against the dollar this month | `/coins/usd-coin/market_chart` (NGN); daily snapshots of `/simple/price` for GHS and KES |
+
+### Where every rate comes from
+
+Every currency rate in Oware is live CoinGecko data, fetched on the server and refreshed about every 30 seconds:
+
+- **Dollar to ₦ / ₵ / KSh:** [`usdRates()`](src/lib/fx.ts) asks `/simple/price` what one USDC is worth in `ngn`, `ghs`, `kes` and `usd`, then divides by USDC's own dollar price so a tiny de-peg doesn't skew local figures. The dashboard, the currency switch and both cash-out options use it.
+- **Payer's currency (£, €, $…):** the same `/simple/price` call, with the payer's currency added.
+- **Cross-check:** `npm run verify:coingecko` compares these rates with CoinGecko's `/exchange_rates` (fiat priced through BTC) on every run. On 14 Dec 2026 both gave ₦1,378.29, ₵11.87 and KSh 130.24 per dollar.
+
+This is CoinGecko's market rate. Nigeria's parallel (street) rate can differ from it, which is why bank cash-outs show the off-ramp's rate beside it, labelled "Fair" or "x% below market".
+
+What doesn't come from CoinGecko:
+- **The bank rate** on the cash-out page is a sandbox quote: CoinGecko's rate minus 0.6%, labelled as such, until a licensed off-ramp partner provides a real one.
+- **The real S&P 500 share price** for the fair-price rule comes from Finnhub, with Pyth as a fallback. CoinGecko's RWA data covers the tokens' markets, not the underlying share.
+- **Swap routes** come from Jupiter.
 
 ### Token safety rules (CO-3)
 
@@ -80,6 +96,7 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 - **Two ways to pay** on every link:
   - **Connect a wallet** (Phantom, Solflare, Backpack via Privy). The payer picks any token they hold and signs **one transaction**: a **Jupiter** swap into USDC, then an exact transfer of the amount owed to the receiver, with a memo `oware:<checkout id>`. Jupiter's `/build` is exact-input only, so the swap carries a small buffer; the transfer is exact, and if the swap comes up short the whole transaction reverts. The receiver can never be underpaid, and any change stays with the payer.
   - **Pay without connecting.** A **Solana Pay** QR code (recipient, exact USDC amount, a unique reference key and memo) for phone wallets, or the address and amount to copy into any wallet or exchange. Exchange withdrawals can't carry a reference, so each request gets a unique amount (an extra 0.0001 to 0.0099 USDC) and the server matches the transfer by that amount.
+- **Share as a QR code or Solana Pay (PL-2).** On the Links page, every link has a QR code that opens the checkout page. Invoices also get a **Solana Pay** QR: a *transaction request* (`solana:https://…/api/solana-pay?handle=…&invoice=…`). The payer scans it with Phantom or Solflare; the wallet sends Oware its address, and Oware prices the invoice live on CoinGecko, picks a token the payer can use (USDC, else SOL, else their most valuable accepted token) and returns the same one-signature payment as the checkout page, with a reference key. Nothing calls Oware back after the wallet sends, so the payment is found by that reference while the QR is on screen, and whenever the receiver opens the dashboard. Wallets must reach the server over HTTPS, so this works on the deployed site, not on localhost.
 - **The payer chooses the wallet.** Only a wallet picked through the page's Connect button is used. Wallets the browser reconnects silently, or a signed-in receiver's own Oware wallet, are ignored. The header names the wallet (for example "Phantom · 5AbK…dWGW") with a Switch button. If the wallet is empty or can't cover the payment, the page offers the QR/address route or another wallet instead of a dead end.
 - **Every payment is sown into the pits (SP-2).** When a payment is verified, it's split by the receiver's rules at that moment and written to a pit ledger in USDC base units, idempotent on the transaction signature. All four pits start as USDC in the same wallet, so the ledger says which pit each dollar belongs to. USDC sent to the wallet outside Oware counts as Spend; USDC that leaves outside Oware comes out of Spend first, then Dollars. The receiver's activity shows the result in their currency, for example "Paid £28.31 in BONK · ₦30,000 ready to spend".
 - **On-chain verification:** a payment is recorded only after the server reads the confirmed transaction and checks that the receiver's USDC went up by the full amount. Each transaction can pay one checkout, once.
@@ -88,6 +105,9 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
   - **US stocks** are bought only during the regular US session, and only when the token's CoinGecko price is within 1% of the real share price (from **Finnhub**, with **Pyth** Pro as a second source; Finnhub's market status also covers US holidays). Otherwise the slice keeps waiting with a one-sentence reason, for example "Waiting for a fair price. The US market is closed."
   - Buys are signed on the server by Oware's Privy signer, which the receiver allows during onboarding ("Allow fair-price buying"). Its policy only permits Jupiter and token-account instructions, and Privy pays the fees (at most 20 a day per receiver).
   - A buy runs when a payment lands, when the receiver opens the dashboard, from a **Buy now** button on the Pits page, and from a daily cron after the US open. Each buy first reserves the waiting USDC in Postgres under a lock, so the same slice can't be bought twice; a failed swap releases it.
+- **Cash out (CA-1, CA-2)** takes from Spend first, then Dollars, and never sells stocks or gold:
+  - **To another wallet (real):** the receiver enters an amount in their currency and a Solana address. The server builds an exact USDC transfer with a memo `oware:<withdrawal id>`, the receiver signs it with their Oware wallet, and the server records it only after reading the confirmed transaction. Oware's server signer can't do this: its policy denies token transfers, so only the receiver can move money out. If the wallet has no SOL for the fee, Privy sponsors it. The address is checked first: not a token account, not the receiver's own wallet.
+  - **To a bank (sandbox):** priced at a simulated off-ramp rate shown beside CoinGecko's market rate ("Fair" or "x% below market"), in naira, cedi or shilling. It's recorded and listed as "Sandbox · no money moved"; the pits don't change. A licensed off-ramp partner (CA-3) replaces this.
 - Transactions are built with **@solana/kit** and the `@solana-program/*` clients.
 
 ## API routes
@@ -101,6 +121,7 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 | `POST /api/checkout/confirm` | Verifies a wallet payment on-chain, records it, marks the invoice paid |
 | `POST /api/checkout/direct` | "Pay without connecting": address, unique USDC amount and Solana Pay link |
 | `GET /api/checkout/direct?id=…` | Looks for that payment on-chain; returns the receipt once it lands |
+| `GET, POST /api/solana-pay?handle=…&invoice=…` | Solana Pay transaction request, called by the payer's wallet: `{ label, icon }`, then `{ account }` → a ready-made payment |
 | `GET /api/token-check?mint=…` | Accept or refuse a token, with a plain-English reason |
 | `GET /api/rates?vs=ngn,ghs,kes` | What 1 USDC is worth in each currency |
 | `GET /api/fx/month?cur=ngn` | How the local currency moved against the dollar this month |
@@ -116,6 +137,12 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 | `POST /api/profile/auto-invest` | Turn automatic investing on or off (needs Oware's signer on the wallet) |
 | `GET /api/handle?name=…` | Is a handle free? |
 | `GET /api/assets?type=etf\|commodity` | Tokenized stock and gold candidates on Solana, deepest market first |
+| `GET /api/solana-pay/status?invoice=…` | Finds and records Solana Pay payments for an invoice (polled while its QR code is open) |
+| `POST /api/pits/buy` | Buy waiting stock and gold slices now, if it's fair; each slice that keeps waiting says why |
+| `GET /api/cashout` | The receiver's sandbox banks and recent cash-outs |
+| `POST /api/cashout/wallet` | Unsigned USDC transfer to another Solana wallet, for the receiver to sign |
+| `POST /api/cashout/wallet/confirm` | Verifies the transfer on-chain, takes it from Spend then Dollars, adds it to Activity |
+| `POST /api/cashout/bank` | Records a sandbox bank cash-out (no money moves) |
 
 ## Setup
 
@@ -152,6 +179,8 @@ Database: run the files in [`supabase/migrations`](supabase/migrations) **in ord
 4. `20261212000000_direct_pay.sql`: pay without connecting
 5. `20261213000000_pit_ledger.sql`: the pit ledger (and a backfill of payments already recorded)
 6. `20261214000000_pit_buys.sql`: safe reservations for stock and gold buys
+7. `20261215000000_withdrawals.sql`: cash-outs to a wallet or (sandbox) bank
+8. `20261216000000_solana_pay_requests.sql`: Solana Pay invoice payments
 
 Scripts:
 
@@ -208,8 +237,8 @@ docs/                  PRD, brand notes, screenshots
 
 Built from 1 Dec 2026 for the hackathon.
 
-- **Done:** landing page, sign-in and onboarding with an embedded wallet, the receiver dashboard on live CoinGecko prices, wallet balances and Supabase, invoice links, checkout with both payment modes, automatic splitting of every payment into the four pits, fair-price buying of stocks and gold, and a live CoinGecko verification suite.
-- **Next:** recording "pay without connecting" payments even after the payer closes the page (a chain webhook), value-over-time charts, notifications and real cash-out.
+- **Done:** landing page, sign-in and onboarding with an embedded wallet, the receiver dashboard on live CoinGecko prices, wallet balances and Supabase, invoice links, checkout with both payment modes, automatic splitting of every payment into the four pits, fair-price buying of stocks and gold, cash-out to another wallet (real) or a bank (sandbox), QR and Solana Pay sharing, and a live CoinGecko verification suite.
+- **Next:** recording "pay without connecting" payments even after the payer closes the page (a chain webhook), value-over-time charts, notifications and a licensed bank off-ramp.
 
 ## Disclaimer
 

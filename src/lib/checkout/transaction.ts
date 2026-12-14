@@ -90,6 +90,12 @@ async function sizedSwap(args: {
   return build;
 }
 
+/** Solana Pay: extra read-only account on the transfer. The Token program ignores it; it makes the tx findable. */
+function withReference(ix: Instruction, reference?: string): Instruction {
+  if (!reference) return ix;
+  return { ...ix, accounts: [...(ix.accounts ?? []), { address: address(reference), role: AccountRole.READONLY }] };
+}
+
 export type BuiltPayment = { transaction: string; payUnits: bigint };
 
 /**
@@ -112,6 +118,8 @@ export async function buildPayment(args: {
   estimate: bigint;
   /** The most of the token the payer holds and may spend */
   max: bigint;
+  /** Solana Pay reference key, added read-only to the transfer so the payment can be found by it */
+  reference?: string;
 }): Promise<BuiltPayment> {
   const payer = createNoopSigner(address(args.wallet));
   const usdc = address(USDC_MINT);
@@ -123,14 +131,17 @@ export async function buildPayment(args: {
 
   const deliver: Instruction[] = [
     getCreateAssociatedTokenIdempotentInstruction({ payer, ata: receiverAta, owner, mint: usdc }),
-    getTransferCheckedInstruction({
-      source: payerAta,
-      mint: usdc,
-      destination: receiverAta,
-      authority: payer,
-      amount: args.usdcUnits,
-      decimals: USDC_DECIMALS,
-    }),
+    withReference(
+      getTransferCheckedInstruction({
+        source: payerAta,
+        mint: usdc,
+        destination: receiverAta,
+        authority: payer,
+        amount: args.usdcUnits,
+        decimals: USDC_DECIMALS,
+      }),
+      args.reference,
+    ),
     getAddMemoInstruction({ memo: `oware:${args.checkoutId}` }),
   ];
 
