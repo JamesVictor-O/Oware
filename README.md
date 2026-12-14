@@ -8,7 +8,7 @@
 
 Oware (oh-WAH-ray, named after the pan-African seed-sowing game) is a Solana payments app for African freelancers and remote workers who earn from clients around the world.
 
-1. You share one payment link priced in **your** currency (naira, cedi, shilling).
+1. You share one payment link priced in **your** currency (naira, cedi, shilling) or in US dollars.
 2. Your client sees the price in **theirs** and pays with **any token they hold**. Risky tokens are refused, with a reason.
 3. The money lands as **USDC** and is **split automatically** by your rules: Spend (ready to cash out), Dollars, US stocks and Gold. Stocks are bought only at fair prices.
 4. Everything is shown in your local currency, so you always know what your money is really worth.
@@ -28,15 +28,17 @@ Oware (oh-WAH-ray, named after the pan-African seed-sowing game) is a Solana pay
 
 ## How CoinGecko API is used
 
+**In one line:** CoinGecko is Oware's pricing and safety layer. It turns every invoice into an exact USDC amount, prices whatever token the client pays with, refuses tokens that can be frozen or can't be traded, finds the tokenized stock and gold, decides when they're fairly priced to buy, and values everything in the receiver's own currency.
+
 CoinGecko data makes the key decision on both sides of every payment. All calls run on the server ([`src/lib/coingecko`](src/lib/coingecko)), so the key never reaches the browser.
 
 | Feature | What CoinGecko decides | Endpoint |
 | --- | --- | --- |
-| Two-currency checkout | How many pounds the payer owes for ₦50,000 | `/simple/price` (`vs_currencies=ngn,gbp,…`) |
+| Two-currency checkout | How many pounds the payer owes for ₦50,000 (or $25), and the exact USDC the receiver gets | `/simple/price` (`vs_currencies=ngn,gbp,…`) |
 | Any-token payment | How much SOL, BONK or another Solana token covers it | `/onchain/simple/networks/solana/token_price/{mints}` |
 | Token safety check | Is there enough liquidity? Is ownership too concentrated? Can it be frozen? | `/onchain/networks/solana/tokens/{mint}/pools`, `/onchain/networks/solana/tokens/{mint}/info` |
 | Stock and gold pits | Which tokenized asset to buy, and what it costs on Solana right now (compared with the real share price for the fair-price rule) | `/rwas/list`, `/rwas/markets`, `/rwas/{id}`, `/onchain/simple/networks/solana/token_price/{mints}` |
-| Local-currency dashboard | What every pit is worth in ₦, ₵ or KSh | `/simple/price`, `/exchange_rates` |
+| Local-currency dashboard | What every pit is worth in ₦, ₵ or KSh, and how much the stock and gold pits grew in 24 hours | `/simple/price`, `/onchain/simple/networks/solana/token_price/{mints}`, `/exchange_rates` (cross-check) |
 | Fair cash-out | The market rate for ₦/₵/KSh, and whether the off-ramp's rate is close to it | `/simple/price` |
 | Currency history | How the naira moved against the dollar this month | `/coins/usd-coin/market_chart` (NGN); daily snapshots of `/simple/price` for GHS and KES |
 
