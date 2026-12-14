@@ -132,7 +132,7 @@ CoinGecko data is credited as **"Data by Coingecko API"** wherever it appears, f
 | --- | --- |
 | `GET /api/portfolio` | The four pits and their value in USD and the home currency |
 | `GET /api/activity` | Payments in and out, with today's and this month's totals |
-| `GET, POST /api/invoices` | Invoice links: amount in local currency, note, optional expiry |
+| `GET, POST /api/invoices` | Invoice links: amount in local currency or US dollars, note, optional expiry |
 | `GET /api/profile/me`, `POST, PATCH /api/profile` | Handle, home currency and split |
 | `POST /api/profile/auto-invest` | Turn automatic investing on or off (needs Oware's signer on the wallet) |
 | `GET /api/handle?name=…` | Is a handle free? |
@@ -181,6 +181,7 @@ Database: run the files in [`supabase/migrations`](supabase/migrations) **in ord
 6. `20261214000000_pit_buys.sql`: safe reservations for stock and gold buys
 7. `20261215000000_withdrawals.sql`: cash-outs to a wallet or (sandbox) bank
 8. `20261216000000_solana_pay_requests.sql`: Solana Pay invoice payments
+9. `20261217000000_usd_invoices.sql`: invoices priced in US dollars
 
 Scripts:
 

@@ -3,7 +3,8 @@ import { z } from "zod";
 import { errorResponse } from "@/lib/api";
 import { requireProfile } from "@/lib/db/session";
 import { supabase } from "@/lib/db/server";
-import { CURRENCY_CODES } from "@/lib/profile";
+import { INVOICE_CURRENCIES } from "@/lib/currencies";
+import { MIN_PAYMENT_USD } from "@/lib/checkout/minimum";
 
 export type Invoice = {
   id: string;
@@ -19,9 +20,12 @@ const EXPIRY_DAYS = { never: null, "1d": 1, "7d": 7, "30d": 30 } as const;
 
 const Create = z.object({
   amount: z.number().positive("Enter an amount above zero.").max(1_000_000_000),
-  currency: z.enum(CURRENCY_CODES),
+  currency: z.enum(INVOICE_CURRENCIES),
   note: z.string().trim().min(1, "Add a note so your client knows what it's for.").max(120, "Keep the note under 120 characters."),
   expiry: z.enum(["never", "1d", "7d", "30d"]),
+}).refine((i) => i.currency !== "usd" || i.amount >= MIN_PAYMENT_USD, {
+  message: `The smallest invoice is $${MIN_PAYMENT_USD}, so the network fee doesn't eat the payment.`,
+  path: ["amount"],
 });
 
 type Row = { id: string; amount: number; currency: string; note: string; created_at: string; expires_at: string | null; paid_at: string | null };

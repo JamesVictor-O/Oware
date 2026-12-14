@@ -31,11 +31,28 @@ export function getCurrency(code: string) {
   return HOME_CURRENCIES.find((c) => c.code === code.toLowerCase());
 }
 
+/** Invoices can also be priced in US dollars, for clients who think in dollars. */
+export const INVOICE_CURRENCIES: [string, ...string[]] = ["usd", ...LAUNCH_CURRENCIES.map((c) => c.code)];
+
+function symbolFor(code: string) {
+  if (code.toLowerCase() === "usd") return "$";
+  return getCurrency(code)?.symbol ?? `${code.toUpperCase()} `;
+}
+
 /** Formats a local-currency amount: ₦4,812,500 */
 export function formatMoney(amount: number, code: string, { decimals = 0 } = {}) {
-  const c = getCurrency(code);
   const n = amount.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  return c ? `${c.symbol}${n}` : `${code.toUpperCase()} ${n}`;
+  return `${symbolFor(code)}${n}`;
+}
+
+/** Formats an amount someone typed, keeping its decimals: $0.005, $12.50, ₦50,000 */
+export function formatAmount(amount: number, code: string) {
+  const whole = amount % 1 === 0;
+  const n = amount.toLocaleString("en-US", {
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: 6,
+  });
+  return `${symbolFor(code)}${n}`;
 }
 
 /** Payer currency guess from the browser locale, e.g. en-GB → gbp */
@@ -52,8 +69,14 @@ export function payerCurrencyFromLocale(locale: string): string {
 export function formatPayerMoney(amount: number, code: string) {
   const home = getCurrency(code);
   if (home) return formatMoney(amount, code, { decimals: amount < 1000 ? 2 : 0 });
+  // Sub-cent amounts keep their digits instead of rounding to 0.00 or 0.01
+  const tiny = amount > 0 && amount < 0.01;
   try {
-    return new Intl.NumberFormat("en-GB", { style: "currency", currency: code.toUpperCase() }).format(amount);
+    return new Intl.NumberFormat("en-GB", {
+      style: "currency",
+      currency: code.toUpperCase(),
+      ...(tiny ? { maximumSignificantDigits: 3 } : {}),
+    }).format(amount);
   } catch {
     return `${code.toUpperCase()} ${amount.toFixed(2)}`;
   }

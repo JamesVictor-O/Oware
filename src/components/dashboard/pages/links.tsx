@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Qr } from "@/components/qr";
 import { RiseItem, Stagger, ease, press } from "@/components/motion";
-import { formatMoney, getCurrency } from "@/lib/currencies";
+import { formatAmount, getCurrency } from "@/lib/currencies";
 import { useApi } from "@/lib/privy/client";
 import { useInvoices, type Invoice } from "../data";
 import { Icon } from "../icons";
@@ -57,7 +57,10 @@ export function LinksPage() {
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [sharing, setSharing] = useState<Sharing | null>(null);
-  const symbol = getCurrency(cur)?.symbol.trim() ?? cur.toUpperCase();
+  // Price the invoice in the home currency, or in US dollars
+  const [priceIn, setPriceIn] = useState<"home" | "usd">("home");
+  const invoiceCur = priceIn === "usd" ? "usd" : cur;
+  const symbol = priceIn === "usd" ? "$" : (getCurrency(cur)?.symbol.trim() ?? cur.toUpperCase());
 
   async function create() {
     const value = Number(amount.replace(/,/g, ""));
@@ -69,7 +72,7 @@ export function LinksPage() {
     try {
       const { invoice } = await api<{ invoice: Invoice }>("/api/invoices", {
         method: "POST",
-        body: { amount: value, currency: cur, note: note.trim(), expiry },
+        body: { amount: value, currency: invoiceCur, note: note.trim(), expiry },
       });
       setCreated((c) => [invoice, ...c]);
       setFresh(invoice.id);
@@ -146,6 +149,20 @@ export function LinksPage() {
               create();
             }}
           >
+            <div className="flex flex-col gap-2">
+              <span className="text-sm text-soil/55">Price it in</span>
+              <Segmented
+                id="invoice-currency-pill"
+                label="Price it in"
+                className="bg-page"
+                options={[
+                  { value: "home", label: getCurrency(cur)?.name ?? cur.toUpperCase() },
+                  { value: "usd", label: "US dollars" },
+                ]}
+                value={priceIn}
+                onChange={setPriceIn}
+              />
+            </div>
             <label className="flex flex-col gap-2">
               <span className="text-sm text-soil/55">
                 Amount you want to receive
@@ -158,7 +175,7 @@ export function LinksPage() {
                   onChange={(e) =>
                     setAmount(e.target.value.replace(/[^\d.,]/g, ""))
                   }
-                  placeholder="50,000"
+                  placeholder={priceIn === "usd" ? "25.00" : "50,000"}
                   className="h-16 w-full bg-transparent text-3xl tracking-[-0.02em] outline-none placeholder:text-soil/25"
                 />
               </span>
@@ -240,7 +257,7 @@ export function LinksPage() {
                       </p>
                     </div>
                     <p className="text-right text-lg tabular-nums sm:text-left">
-                      {formatMoney(l.amount, l.currency)}
+                      {formatAmount(l.amount, l.currency)}
                     </p>
                     <div>
                       <StatusPill tone={STATUS[l.status].tone}>
@@ -254,7 +271,7 @@ export function LinksPage() {
                             onClick={() =>
                               setSharing({
                                 title: l.note,
-                                amount: formatMoney(l.amount, l.currency),
+                                amount: formatAmount(l.amount, l.currency),
                                 url: payUrl(`?invoice=${l.id}`),
                                 invoiceId: l.id,
                               })

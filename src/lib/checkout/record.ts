@@ -1,7 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { buyWaitingFor } from "@/lib/buying";
-import { formatMoney, formatPayerMoney } from "@/lib/currencies";
+import { formatAmount, formatPayerMoney } from "@/lib/currencies";
 import { supabase, UNIQUE_VIOLATION } from "@/lib/db/server";
 import { sowPayment } from "@/lib/pits";
 import { DEFAULT_SPLIT, type SplitRule } from "@/lib/split";
@@ -80,7 +80,7 @@ export async function recordPayment(
       kind: "in",
       amount_usdc: String(received),
       title: note ?? (payer ? `Payment from ${short(payer)}` : "Payment"),
-      detail: split.spend > 0 ? `${paid} · ${formatMoney(Math.round(spendLocal), co.currency)} ready to spend` : paid,
+      detail: split.spend > 0 ? `${paid} · ${formatAmount(co.currency === "usd" ? Math.round(spendLocal * 1e6) / 1e6 : Math.round(spendLocal), co.currency)} ready to spend` : paid,
       token_symbol: co.pay_symbol,
       split,
       // Stock and gold slices wait in USDC until they're bought at a fair price (SP-3)

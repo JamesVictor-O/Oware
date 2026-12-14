@@ -1,7 +1,7 @@
 import "server-only";
 import { CoingeckoError } from "@/lib/coingecko/client";
 import { onchainTokenPrices, simplePrice } from "@/lib/coingecko/endpoints";
-import { formatMoney } from "@/lib/currencies";
+import { formatAmount } from "@/lib/currencies";
 import { receiverByHandle } from "@/lib/db/profiles";
 import { supabase } from "@/lib/db/server";
 import { JupiterError } from "@/lib/jupiter";
@@ -9,6 +9,7 @@ import type { Profile } from "@/lib/profile";
 import { solBalance, tokenBalances, toNumber } from "@/lib/solana/balances";
 import { SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "@/lib/solana/constants";
 import { checkToken } from "@/lib/token-check";
+import { MIN_PAYMENT_UNITS, MIN_PAYMENT_USD } from "./minimum";
 import type { PayerToken } from "./types";
 
 /** A checkout problem the payer should read: plain English, one sentence, with an HTTP status. */
@@ -41,7 +42,6 @@ export const LOCK_SECONDS = 30;
 export const SWAP_BUFFER = 0.02;
 /** SOL the payer keeps for network fees and account rent (about 0.005 SOL). */
 export const FEE_RESERVE_LAMPORTS = BigInt(5_000_000);
-const MIN_USDC_UNITS = BigInt(1_000_000); // $1
 const MAX_TOKENS = 8;
 
 type InvoiceRow = {
@@ -102,6 +102,11 @@ export type Priced = {
   usdNeeded: number;
 };
 
+/** Cents for normal amounts; sub-cent payments keep 6 decimals so they never show as 0.00. */
+function roundPayer(n: number) {
+  return n >= 0.01 ? Math.round(n * 100) / 100 : Math.round(n * 1e6) / 1e6;
+}
+
 /** CO-1: receiver amount → exact USDC → payer currency, through live CoinGecko rates. */
 export async function priceTarget(target: Target, payerCurrency: string): Promise<Priced> {
   const cur = target.currency;
@@ -111,14 +116,14 @@ export async function priceTarget(target: Target, payerCurrency: string): Promis
   if (!usdc[pay]) throw new Refusal(`We can't show prices in ${pay.toUpperCase()} yet. Pick another currency.`);
 
   const usdcUnits = BigInt(Math.round((target.amount / usdc[cur]) * 10 ** USDC_DECIMALS));
-  if (usdcUnits < MIN_USDC_UNITS) {
-    const min = Math.ceil(usdc[cur]);
-    throw new Refusal(`The smallest payment is ${formatMoney(min, cur)}.`);
+  if (usdcUnits < MIN_PAYMENT_UNITS) {
+    const min = cur === "usd" ? MIN_PAYMENT_USD : Math.ceil(usdc[cur] * MIN_PAYMENT_USD);
+    throw new Refusal(`The smallest payment is ${formatAmount(min, cur)}, so the network fee doesn't eat it.`);
   }
   const usdcAmount = toNumber(usdcUnits, USDC_DECIMALS);
   return {
     usdcUnits,
-    payerAmount: Math.round(usdcAmount * usdc[pay] * 100) / 100,
+    payerAmount: roundPayer(usdcAmount * usdc[pay]),
     usdNeeded: usdcAmount * (usdc.usd ?? 1),
   };
 }

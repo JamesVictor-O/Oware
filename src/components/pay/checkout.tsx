@@ -7,7 +7,7 @@ import { CoingeckoAttribution } from "@/components/brand/attribution";
 import { AnimatedNumber, press } from "@/components/motion";
 import { Icon } from "@/components/dashboard/icons";
 import type { BuildResponse, ConfirmResponse, PayerToken, QuoteResponse } from "@/lib/checkout/types";
-import { formatMoney, formatPayerMoney, getCurrency, PAYER_CURRENCIES, payerCurrencyFromLocale } from "@/lib/currencies";
+import { formatAmount, formatPayerMoney, getCurrency, PAYER_CURRENCIES, payerCurrencyFromLocale } from "@/lib/currencies";
 import { DEFAULT_SPLIT, PITS } from "@/lib/split";
 import type { PublicProfile } from "@/lib/profile";
 import { USDC_MINT } from "@/lib/solana/constants";
@@ -329,7 +329,7 @@ export function Checkout({
               </p>
               <p className="mt-2 inline-flex rounded-full bg-board px-3 py-1 text-sm">
                 {handle} receives exactly{" "}
-                <b className="ml-1 text-lime">{formatMoney(quote.amount, quote.currency, { decimals: quote.amount % 1 ? 2 : 0 })}</b>
+                <b className="ml-1 text-lime">{formatAmount(quote.amount, quote.currency)}</b>
               </p>
             </>
           ) : (
@@ -603,7 +603,7 @@ function Sown({ name, receipt, quote }: { name: string; receipt: Receipt; quote:
       </div>
 
       <dl className="w-full divide-y divide-page rounded-2xl bg-white px-4 text-sm">
-        <Row label={`${name} received`} value={formatMoney(quote.amount, quote.currency, { decimals: quote.amount % 1 ? 2 : 0 })} />
+        <Row label={`${name} received`} value={formatAmount(quote.amount, quote.currency)} />
         <Row label="You paid" value={formatPayerMoney(receipt.payer.amount, receipt.payer.currency)} />
         <Row label="Spent" value={`${formatToken(receipt.spend.amount)} ${receipt.spend.symbol}`} />
         <Row label="Transaction" value={short(receipt.signature)} />

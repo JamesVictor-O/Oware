@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { address, getBase58Decoder, isAddress } from "@solana/kit";
-import { formatMoney, formatPayerMoney } from "@/lib/currencies";
+import { formatAmount, formatPayerMoney } from "@/lib/currencies";
 import { supabase } from "@/lib/db/server";
 import { toNumber } from "@/lib/solana/balances";
 import { USDC_MINT, SOL_MINT } from "@/lib/solana/constants";
@@ -44,7 +44,7 @@ export async function buildRequestPayment({ handle, invoice, account }: { handle
     throw new Refusal(
       refused && !tokens.some((t) => t.ok)
         ? refused.reason!
-        : `This wallet doesn't hold enough to pay ${formatMoney(target.amount, target.currency)}. Open the payment link to pay another way.`,
+        : `This wallet doesn't hold enough to pay ${formatAmount(target.amount, target.currency)}. Open the payment link to pay another way.`,
     );
   }
 
@@ -91,7 +91,7 @@ export async function buildRequestPayment({ handle, invoice, account }: { handle
   const spend = toNumber(built.payUnits, h.decimals).toLocaleString("en-US", { maximumFractionDigits: 6 });
   return {
     transaction: built.transaction,
-    message: `${formatMoney(target.amount, target.currency)} to ${target.receiver.handle} (${formatPayerMoney(priced.payerAmount, "usd")}). You pay ${spend} ${token.symbol}.`,
+    message: `${formatAmount(target.amount, target.currency)} to ${target.receiver.handle} (${formatPayerMoney(priced.payerAmount, "usd")}). You pay ${spend} ${token.symbol}.`,
   };
 }
 
