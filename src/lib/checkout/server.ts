@@ -102,9 +102,9 @@ export type Priced = {
   usdNeeded: number;
 };
 
-/** Cents for normal amounts; sub-cent payments keep 6 decimals so they never show as 0.00. */
-function roundPayer(n: number) {
-  return n >= 0.01 ? Math.round(n * 100) / 100 : Math.round(n * 1e6) / 1e6;
+/** Cents from 1 up; smaller payments keep 6 decimals so $0.058 never shows as $0.06. */
+export function roundPayer(n: number) {
+  return n >= 1 ? Math.round(n * 100) / 100 : Math.round(n * 1e6) / 1e6;
 }
 
 /** CO-1: receiver amount → exact USDC → payer currency, through live CoinGecko rates. */

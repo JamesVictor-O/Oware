@@ -7,7 +7,7 @@ import { solanaRpc } from "@/lib/solana/rpc";
 import { USDC_DECIMALS, USDC_MINT } from "@/lib/solana/constants";
 import { toNumber } from "@/lib/solana/balances";
 import type { CheckoutRow } from "./record";
-import type { Priced, Target } from "./server";
+import { roundPayer, type Priced, type Target } from "./server";
 import { readPayment } from "./verify";
 
 /** How long the page holds the amount. Payments that land later still match for a day. */
@@ -15,6 +15,11 @@ export const DIRECT_MINUTES = 30;
 const MATCH_WINDOW_MS = 24 * 3600_000;
 /** Unique amounts vary in the 4th decimal: 0.0001 USDC steps, so exchanges that round to 4 places still match. */
 const STEP = BigInt(100);
+/** The unique extra stays under about 1% of the payment (5 to 99 steps: 0.0005 to 0.0099 USDC). */
+function maxSteps(units: bigint) {
+  const onePercent = Number(units / BigInt(100) / STEP);
+  return Math.min(99, Math.max(5, onePercent));
+}
 
 /** USDC as a plain decimal string with no rounding: 36630412 → "36.630412" */
 export function usdcText(units: bigint) {
@@ -50,7 +55,7 @@ export async function createDirectCheckout(target: Target, priced: Priced, payer
   const since = new Date(Date.now() - MATCH_WINDOW_MS).toISOString();
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const units = rounded + STEP * BigInt(randomInt(1, 100));
+    const units = rounded + STEP * BigInt(randomInt(1, maxSteps(rounded) + 1));
     // A plain select (not a HEAD count) so database errors keep their codes
     const { data: clash, error: countError } = await db
       .from("checkouts")
@@ -82,7 +87,7 @@ export async function createDirectCheckout(target: Target, priced: Priced, payer
       currency: target.currency,
       payer_currency: payerCurrency,
       // What the payer actually sends, in their currency
-      payer_amount: Math.round(priced.payerAmount * (toNumber(units, USDC_DECIMALS) / toNumber(priced.usdcUnits, USDC_DECIMALS)) * 100) / 100,
+      payer_amount: roundPayer(priced.payerAmount * (toNumber(units, USDC_DECIMALS) / toNumber(priced.usdcUnits, USDC_DECIMALS))),
       reference,
       expires_at: expiresAt,
     });

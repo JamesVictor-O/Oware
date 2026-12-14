@@ -69,13 +69,18 @@ export function payerCurrencyFromLocale(locale: string): string {
 export function formatPayerMoney(amount: number, code: string) {
   const home = getCurrency(code);
   if (home) return formatMoney(amount, code, { decimals: amount < 1000 ? 2 : 0 });
-  // Sub-cent amounts keep their digits instead of rounding to 0.00 or 0.01
-  const tiny = amount > 0 && amount < 0.01;
+  // Under a dollar, keep the digits that matter: 0.058 stays 0.058, not 0.06
+  const small = amount > 0 && amount < 1;
+  const tiny = amount > 0 && amount < 0.001;
   try {
     return new Intl.NumberFormat("en-GB", {
       style: "currency",
       currency: code.toUpperCase(),
-      ...(tiny ? { maximumSignificantDigits: 3 } : {}),
+      ...(tiny
+        ? { maximumSignificantDigits: 3 }
+        : small
+          ? { minimumFractionDigits: 2, maximumFractionDigits: 4 }
+          : {}),
     }).format(amount);
   } catch {
     return `${code.toUpperCase()} ${amount.toFixed(2)}`;

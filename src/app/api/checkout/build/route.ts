@@ -9,6 +9,9 @@ import { supabase } from "@/lib/db/server";
 import { toNumber } from "@/lib/solana/balances";
 import { USDC_MINT } from "@/lib/solana/constants";
 
+/** Unpaid connected-wallet checkouts close after this, like the other payment modes. */
+const WALLET_CHECKOUT_MINUTES = 10;
+
 const Body = z.object({
   handle: z.string().min(3).max(20),
   invoice: z.string().max(40).optional(),
@@ -68,6 +71,8 @@ export async function POST(request: Request) {
       currency: target.currency,
       payer_currency: input.payerCurrency.toLowerCase(),
       payer_amount: priced.payerAmount,
+      // The signed transaction's blockhash dies in about a minute; a landed one still confirms after this
+      expires_at: new Date(Date.now() + WALLET_CHECKOUT_MINUTES * 60_000).toISOString(),
     });
     if (error) throw error;
 
