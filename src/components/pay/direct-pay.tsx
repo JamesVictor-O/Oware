@@ -8,7 +8,13 @@ import { Icon } from "@/components/dashboard/icons";
 import type { DirectResponse, DirectStatus } from "@/lib/checkout/types";
 import { formatPayerMoney } from "@/lib/currencies";
 
-type Tab = "scan" | "copy";
+type Tab = "usdc" | "any" | "copy";
+
+const TAB_LABEL: Record<Tab, string> = {
+  usdc: "Pay with USDC",
+  any: "Pay with SOL or another token",
+  copy: "Copy and send",
+};
 
 export type DirectPaid = {
   signature: string;
@@ -32,7 +38,7 @@ export function DirectPay({
   onPaid: (paid: DirectPaid) => void;
   onBack: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("scan");
+  const [tab, setTab] = useState<Tab>("usdc");
   const [direct, setDirect] = useState<DirectResponse | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -101,37 +107,55 @@ export function DirectPay({
 
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="relative grid grid-cols-2 rounded-full bg-white p-1 text-sm font-semibold" role="tablist">
-        {(["scan", "copy"] as const).map((t) => (
+      <div
+        className={`relative grid rounded-[1.25rem] bg-white p-1 text-sm font-semibold ${direct.anyTokenPay ? "grid-cols-3" : "grid-cols-2"}`}
+        role="tablist"
+      >
+        {(direct.anyTokenPay ? (["usdc", "any", "copy"] as const) : (["usdc", "copy"] as const)).map((t) => (
           <button
             key={t}
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`relative h-9 rounded-full ${tab === t ? "text-clay" : "text-muted"}`}
+            className={`relative min-h-9 rounded-2xl px-2 py-1.5 leading-tight ${tab === t ? "text-clay" : "text-muted"}`}
           >
-            {tab === t && <motion.span layoutId="direct-tab" className="absolute inset-0 rounded-full bg-soil" />}
-            <span className="relative">{t === "scan" ? "Scan with a wallet" : "Copy and send"}</span>
+            {tab === t && <motion.span layoutId="direct-tab" className="absolute inset-0 rounded-2xl bg-soil" />}
+            <span className="relative">{TAB_LABEL[t]}</span>
           </button>
         ))}
       </div>
 
       <AnimatePresence mode="wait" initial={false}>
-        {tab === "scan" ? (
+        {tab === "usdc" ? (
           <motion.div
-            key="scan"
+            key="usdc"
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             className="flex flex-col items-center gap-3 rounded-3xl bg-white p-5"
           >
-            <Qr value={direct.solanaPay} label="Solana Pay QR code" />
+            <Qr value={direct.solanaPay} label="Solana Pay QR code for USDC" />
             <p className="text-center text-sm text-muted">
-              {direct.anyToken
-                ? "Scan with Phantom, Solflare or Backpack and pay with USDC, SOL or another token you hold. Your wallet shows exactly what you'll pay."
-                : "Scan with Phantom, Solflare or Backpack. The amount and details are filled in: just approve it in your wallet."}
+              Scan with Phantom, Solflare or Backpack. The exact USDC amount is filled in: just approve it in your wallet.
             </p>
             <a href={direct.solanaPay} className="text-sm font-semibold underline underline-offset-4">
+              On this phone? Open in your wallet
+            </a>
+          </motion.div>
+        ) : tab === "any" && direct.anyTokenPay ? (
+          <motion.div
+            key="any"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="flex flex-col items-center gap-3 rounded-3xl bg-white p-5"
+          >
+            <Qr value={direct.anyTokenPay} label="Solana Pay QR code for any token" />
+            <p className="text-center text-sm text-muted">
+              Scan with Phantom, Solflare or Backpack. Your wallet first asks to share its address with Oware, so we can
+              see what you hold and turn it into the exact amount. Then it shows what you&apos;ll pay in SOL or your token.
+            </p>
+            <a href={direct.anyTokenPay} className="text-sm font-semibold underline underline-offset-4">
               On this phone? Open in your wallet
             </a>
           </motion.div>

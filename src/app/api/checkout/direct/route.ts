@@ -36,8 +36,7 @@ export async function POST(request: Request) {
       checkoutId: co.id,
       address: target.receiver.wallet_address,
       amountText: usdcText(co.units),
-      anyToken,
-      solanaPay: anyToken ? checkoutRequestUrl(origin, co.id) : solanaPayUrl({
+      solanaPay: solanaPayUrl({
         recipient: target.receiver.wallet_address,
         units: co.units,
         reference: co.reference,
@@ -45,6 +44,7 @@ export async function POST(request: Request) {
         message: target.invoice?.note ?? `Payment to ${target.receiver.handle}`,
         memo: `oware:${co.id}`,
       }),
+      anyTokenPay: anyToken ? checkoutRequestUrl(origin, co.id) : null,
       payer: { currency: payerCurrency, amount: roundPayer(priced.payerAmount * scale) },
       expiresAt: co.expiresAt,
     };
