@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     const target = await resolveTarget(input);
     const priced = await priceTarget(target, input.payerCurrency);
 
-    const { tokens, feeProblem, held: list } = await payerTokens(input.wallet, priced);
+    const { tokens, feeProblem, held: list } = await payerTokens(input.wallet, priced, target.receiver.wallet_address);
     if (feeProblem) throw new Refusal(feeProblem);
     const token = tokens.find((t) => t.mint === input.mint);
     if (!token) throw new Refusal("That token isn't in your wallet any more. Pick another one.");

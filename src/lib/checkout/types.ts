@@ -61,6 +61,8 @@ export type DirectResponse = {
   address: string;
   /** Exact USDC to send, as a decimal string (e.g. "36.630412") */
   amountText: string;
+  /** Scanning the QR can pay with any accepted token (a Solana Pay transaction request), not just USDC */
+  anyToken: boolean;
   solanaPay: string;
   payer: { currency: string; amount: number };
   expiresAt: string;

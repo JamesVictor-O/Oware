@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const q = Query.parse(Object.fromEntries(request.nextUrl.searchParams));
     const target = await resolveTarget(q);
     const priced = await priceTarget(target, q.payer);
-    const found = q.wallet ? await payerTokens(q.wallet, priced) : null;
+    const found = q.wallet ? await payerTokens(q.wallet, priced, target.receiver.wallet_address) : null;
     const wallet = found && { tokens: found.tokens, feeProblem: found.feeProblem };
 
     const body: QuoteResponse = {

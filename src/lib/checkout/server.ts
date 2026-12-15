@@ -1,4 +1,6 @@
 import "server-only";
+import { address } from "@solana/kit";
+import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { CoingeckoError } from "@/lib/coingecko/client";
 import { onchainTokenPrices, simplePrice } from "@/lib/coingecko/endpoints";
 import { formatAmount } from "@/lib/currencies";
@@ -8,6 +10,7 @@ import { JupiterError } from "@/lib/jupiter";
 import type { Profile } from "@/lib/profile";
 import { solBalance, tokenBalances, toNumber } from "@/lib/solana/balances";
 import { SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "@/lib/solana/constants";
+import { solanaRpc } from "@/lib/solana/rpc";
 import { checkToken } from "@/lib/token-check";
 import { MIN_PAYMENT_UNITS, MIN_PAYMENT_USD } from "./minimum";
 import type { PayerToken } from "./types";
@@ -40,8 +43,17 @@ export function asRefusal(e: unknown): unknown {
 export const LOCK_SECONDS = 30;
 /** Extra input on swaps: covers 1% slippage plus price drift during the rate lock. */
 export const SWAP_BUFFER = 0.02;
-/** SOL the payer keeps for network fees and account rent (about 0.005 SOL). */
-export const FEE_RESERVE_LAMPORTS = BigInt(5_000_000);
+/**
+ * SOL a payment needs besides the amount itself, worked out per payment:
+ * - network and priority fees (generous: Jupiter swaps can carry higher priority fees)
+ * - the 0.00089 SOL any non-empty Solana wallet must keep
+ * - 0.00204 SOL to open the receiver's USDC account, only on their first USDC
+ * - 0.00204 SOL to open the payer's USDC account, only if a swap needs one
+ * - 0.00204 SOL held for wrapped SOL during a SOL swap (returned in the same transaction)
+ */
+const FEES_LAMPORTS = BigInt(200_000);
+const KEEP_ALIVE_LAMPORTS = BigInt(890_880);
+const ACCOUNT_RENT_LAMPORTS = BigInt(2_039_280);
 const MAX_TOKENS = 8;
 
 type InvoiceRow = {
@@ -130,15 +142,32 @@ export async function priceTarget(target: Target, payerCurrency: string): Promis
 
 export type Holding = { mint: string; units: bigint; decimals: number };
 
-/** Every token the payer could spend. Native SOL replaces wrapped SOL (Jupiter wraps it). */
-export async function holdings(wallet: string): Promise<{ list: Holding[]; lamports: bigint }> {
+/** SOL a payment needs on top of what it sends: see the constants above. */
+export type SolNeeds = { direct: bigint; swap: bigint; sol: bigint };
+
+async function solNeeds(receiver: string, payerHasUsdcAccount: boolean): Promise<SolNeeds> {
+  const [ata] = await findAssociatedTokenPda({ owner: address(receiver), mint: address(USDC_MINT), tokenProgram: TOKEN_PROGRAM_ADDRESS });
+  const { value } = await solanaRpc().getAccountInfo(ata, { encoding: "base64" }).send();
+  const direct = FEES_LAMPORTS + KEEP_ALIVE_LAMPORTS + (value ? BigInt(0) : ACCOUNT_RENT_LAMPORTS);
+  const swap = direct + (payerHasUsdcAccount ? BigInt(0) : ACCOUNT_RENT_LAMPORTS);
+  return { direct, swap, sol: swap + ACCOUNT_RENT_LAMPORTS };
+}
+
+/**
+ * Every token the payer could spend, and the SOL this payment needs for fees and accounts.
+ * Native SOL replaces wrapped SOL (Jupiter wraps it); only the SOL above those needs is spendable.
+ */
+export async function holdings(wallet: string, receiver: string): Promise<{ list: Holding[]; lamports: bigint; needs: SolNeeds }> {
   const [tokens, lamports] = await Promise.all([tokenBalances(wallet), solBalance(wallet)]);
   tokens.delete(SOL_MINT);
+  const needs = await solNeeds(receiver, tokens.has(USDC_MINT));
   const list = [...tokens.values()].filter((t) => t.units > BigInt(0));
-  const spendableSol = lamports - FEE_RESERVE_LAMPORTS;
+  const spendableSol = lamports - needs.sol;
   if (spendableSol > BigInt(0)) list.push({ mint: SOL_MINT, units: spendableSol, decimals: SOL_DECIMALS });
-  return { list, lamports };
+  return { list, lamports, needs };
 }
+
+const solText = (lamports: bigint) => toNumber(lamports, SOL_DECIMALS).toFixed(4);
 
 const TRUSTED: Record<string, string> = { [USDC_MINT]: "USDC", [SOL_MINT]: "SOL" };
 
@@ -146,13 +175,14 @@ const TRUSTED: Record<string, string> = { [USDC_MINT]: "USDC", [SOL_MINT]: "SOL"
 export async function payerTokens(
   wallet: string,
   priced: Priced,
+  receiver: string,
 ): Promise<{ tokens: PayerToken[]; feeProblem: string | null; held: Holding[] }> {
-  const { list, lamports } = await holdings(wallet);
+  const { list, lamports, needs } = await holdings(wallet, receiver);
   const feeProblem =
-    lamports < FEE_RESERVE_LAMPORTS
+    lamports < needs.direct
       ? lamports > BigInt(0)
-        ? `This wallet has ${toNumber(lamports, SOL_DECIMALS).toFixed(4)} SOL, but every payment keeps about 0.005 SOL back for network fees. Add a little SOL, then try again.`
-        : "Add about 0.005 SOL to this wallet to cover network fees, then try again."
+        ? `This wallet has ${solText(lamports)} SOL, and this payment needs about ${solText(needs.direct)} SOL for network fees. Add a little SOL, then try again.`
+        : `Add about ${solText(needs.direct)} SOL to this wallet to cover network fees, then try again.`
       : null;
   if (!list.length) return { tokens: [], feeProblem, held: list };
 
@@ -179,7 +209,7 @@ export async function payerTokens(
         needed,
         usdPrice: t.usdPrice,
         usdValue: t.usdValue,
-        enough: t.balance >= needed,
+        enough: t.balance >= needed && (t.mint === USDC_MINT || t.mint === SOL_MINT || lamports >= needs.swap),
       };
       if (TRUSTED[t.mint]) return { ...base, symbol: TRUSTED[t.mint], logo: null, ok: true };
       try {

@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { createDirectCheckout, findDirectPayment, markTaken, solanaPayUrl, usdcText } from "@/lib/checkout/direct";
 import { loadCheckout, recordPayment } from "@/lib/checkout/record";
-import { priceTarget, Refusal, resolveTarget } from "@/lib/checkout/server";
+import { priceTarget, Refusal, resolveTarget, roundPayer } from "@/lib/checkout/server";
+import { checkoutRequestUrl } from "@/lib/checkout/request";
 import { checkoutError } from "@/lib/checkout/respond";
 import { explorerTx, type DirectResponse, type DirectStatus } from "@/lib/checkout/types";
 
@@ -29,11 +30,14 @@ export async function POST(request: Request) {
     const co = await createDirectCheckout(target, priced, payerCurrency);
 
     const scale = Number(co.units) / Number(priced.usdcUnits);
+    const origin = new URL(request.url).origin;
+    const anyToken = origin.startsWith("https://");
     const body: DirectResponse = {
       checkoutId: co.id,
       address: target.receiver.wallet_address,
       amountText: usdcText(co.units),
-      solanaPay: solanaPayUrl({
+      anyToken,
+      solanaPay: anyToken ? checkoutRequestUrl(origin, co.id) : solanaPayUrl({
         recipient: target.receiver.wallet_address,
         units: co.units,
         reference: co.reference,
@@ -41,7 +45,7 @@ export async function POST(request: Request) {
         message: target.invoice?.note ?? `Payment to ${target.receiver.handle}`,
         memo: `oware:${co.id}`,
       }),
-      payer: { currency: payerCurrency, amount: Math.round(priced.payerAmount * scale * 100) / 100 },
+      payer: { currency: payerCurrency, amount: roundPayer(priced.payerAmount * scale) },
       expiresAt: co.expiresAt,
     };
     return Response.json(body, noStore);

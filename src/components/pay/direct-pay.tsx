@@ -127,7 +127,9 @@ export function DirectPay({
           >
             <Qr value={direct.solanaPay} label="Solana Pay QR code" />
             <p className="text-center text-sm text-muted">
-              Scan with Phantom, Solflare or Backpack. The amount and details are filled in: just approve it in your wallet.
+              {direct.anyToken
+                ? "Scan with Phantom, Solflare or Backpack and pay with USDC, SOL or another token you hold. Your wallet shows exactly what you'll pay."
+                : "Scan with Phantom, Solflare or Backpack. The amount and details are filled in: just approve it in your wallet."}
             </p>
             <a href={direct.solanaPay} className="text-sm font-semibold underline underline-offset-4">
               On this phone? Open in your wallet
